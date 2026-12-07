@@ -1,0 +1,106 @@
+"""Late submissions (補交), modeled on cases seen in real course exports."""
+
+import json
+import unittest
+
+from helpers import CourseCase
+
+from notebook_grader import review
+
+FOLDER_A = "甲同學_8000001_assignsubmission_file"
+FOLDER_B = "乙同學_8000002_assignsubmission_file"
+
+
+def code(*lines):
+    return "\n".join(lines)
+
+
+class LateSubmissionTest(CourseCase):
+    def test_marked_late_folder_does_not_block_current_week(self):
+        # 11-24 export: D7654321/ holds this week's work, D7654321_補交/ holds CH1/CH2 for earlier weeks.
+        current = self.notebook("w3", f"{FOLDER_A}/D1234567/CH3_D1234567.ipynb")
+        late = self.notebook("w3", f"{FOLDER_A}/D1234567_補交/完成/CH_1_D1234567.ipynb")
+        self.assertEqual(self.students("w3")["D1234567"]["path"], current)
+        self.assertEqual(self.files("w3")[late]["reason"], "late")
+        review.assign(self.course, "w1", "D1234567", late)
+        student = self.students("w1")["D1234567"]
+        self.assertEqual((student["status"], student["late"], student["late_reason"]), ("manual", True, "later_week"))
+
+    def test_unmarked_late_files_stop_blocking_once_assigned(self):
+        # 11-24 export: CH4 + CH2 resubmissions next to this week's CH5, none marked 補交.
+        ch1 = self.notebook("w3", f"{FOLDER_B}/D2345678/D2345678_CH_1.ipynb")
+        ch2 = self.notebook("w3", f"{FOLDER_B}/D2345678/D2345678_CH_2.ipynb")
+        ch3 = self.notebook("w3", f"{FOLDER_B}/D2345678/D2345678_CH_3.ipynb")
+        self.assertEqual(self.students("w3")["D2345678"]["status"], "multiple")
+        review.assign(self.course, "w1", "D2345678", ch1)
+        review.assign(self.course, "w2", "D2345678", ch2)
+        student = self.students("w3")["D2345678"]
+        self.assertEqual((student["status"], student["path"], student["late"]), ("ready", ch3, False))
+        self.assertNotIn(ch1, student["files"])
+        self.assertEqual(self.files("w3")[ch1]["reason"], "elsewhere")
+        self.assertEqual(self.files("w3")[ch1]["selected_in"], ["w1"])
+
+    def test_late_score_over_cap_warns_but_saves(self):
+        late = self.notebook("w2", "D1234567_第一週.ipynb")
+        review.assign(self.course, "w1", "D1234567", late)
+        result = review.grade(self.course, "w1", "D1234567", "85", "補交")
+        self.assertEqual((result["score"], result["late"]), ("85", True))
+        self.assertEqual(result["warnings"], ["補交作業最高 70 分，目前為 85"])
+        self.assertEqual(self.students("w1")["D1234567"]["warnings"], result["warnings"])
+        self.assertEqual(review.grade(self.course, "w1", "D1234567", "70")["warnings"], [])
+
+    def test_on_time_work_is_not_capped(self):
+        self.notebook("w1", "D1234567.ipynb")
+        result = review.grade(self.course, "w1", "D1234567", "95")
+        self.assertEqual((result["late"], result["warnings"]), (False, []))
+        own = self.notebook("w1", "甲同學_8000001_assignsubmission_file/HW.ipynb")
+        review.assign(self.course, "w1", "D2345678", own)  # manual pick inside the same week stays on time
+        self.assertFalse(self.students("w1")["D2345678"]["late"])
+
+    def test_legacy_copies_back_in_original_week_are_late(self):
+        # Older workflow copied late files back into the original week's folder.
+        source = self.notebook("w2", f"{FOLDER_A}/D1234567_W1.ipynb", "x = 1")
+        copy = self.root / "homework/w1" / FOLDER_A / "D1234567_W1.ipynb"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes((self.root / source).read_bytes())
+        marked = self.notebook("w1", f"{FOLDER_B}/D2345678_作業修改補交.ipynb")
+        review.assign(self.course, "w1", "D1234567", str(copy.relative_to(self.root)))
+        review.assign(self.course, "w1", "D2345678", marked)
+        students = self.students("w1")
+        self.assertEqual(students["D1234567"]["late_reason"], "copy")
+        self.assertEqual(students["D2345678"]["late_reason"], "mark")
+
+    def test_inbox_lists_unclaimed_notebooks_with_week_hints(self):
+        reference = code("import torch", "model = resnet18()", "train(model)", "evaluate(model)")
+        self.notebook("w1", "w1_title.ipynb", reference)
+        self.notebook("w3", "w3_title.ipynb", code("import cv2", "pose = keypoints()", "draw(pose)"))
+        on_time = self.notebook("w3", f"{FOLDER_A}/D1234567.ipynb")
+        late = self.notebook("w3", f"{FOLDER_A}/D1234567_補交/CH_1 第一週.ipynb", reference + "\nprint(acc)")
+        unknown = self.notebook("w2", "untitled.ipynb", "print('hi')")
+        items = {item["path"]: item for item in review.inbox(self.course)}
+        self.assertNotIn(on_time, items)
+        self.assertEqual(set(items), {late, unknown})
+        self.assertTrue(items[late]["late_mark"])
+        self.assertEqual(items[late]["week_marks"], ["CH_1", "第一週"])
+        self.assertEqual(items[late]["suggestions"][0]["week"], "w1")
+        self.assertEqual(items[late]["candidates"], ["D1234567"])
+        self.assertEqual(items[unknown]["candidates"], [])
+        review.assign(self.course, "w1", "D1234567", late)
+        self.assertNotIn(late, {item["path"] for item in review.inbox(self.course)})
+
+    def test_summary_marks_late_cells(self):
+        late = self.notebook("w2", "D1234567_W1.ipynb")
+        review.assign(self.course, "w1", "D1234567", late)
+        review.grade(self.course, "w1", "D1234567", "80")
+        review.grade(self.course, "w2", "D2345678", "90")
+        data = review.summary(self.course)
+        self.assertEqual(data["weeks"], ["w1", "w2", "w3"])
+        rows = {row["student_id"]: row for row in data["students"]}
+        self.assertEqual(rows["D1234567"]["weeks"]["w1"]["late"], True)
+        self.assertEqual(len(rows["D1234567"]["weeks"]["w1"]["warnings"]), 1)
+        self.assertEqual(rows["D2345678"]["weeks"]["w2"], {"score": "90", "note": "", "late": False, "late_reason": None, "warnings": []})
+        self.assertEqual(rows["D9999999"]["weeks"]["w1"]["score"], "")
+
+
+if __name__ == "__main__":
+    unittest.main()

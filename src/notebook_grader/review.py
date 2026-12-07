@@ -1,0 +1,269 @@
+"""Grading operations shared by the web UI and the CLI.
+
+A *late submission* (補交) is a file selected for a grading week that
+  - was uploaded to a later week's directory (`later_week`), or
+  - has a late mark such as 補交 in its path (`mark`), or
+  - has a byte-identical copy in a later week's directory (`copy`; older workflows copied late files back).
+It is derived from `selections.json`; nothing extra is stored. With `late.cap` configured, a late score
+above the cap only produces a warning. On-time work is never capped.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+
+from . import records
+from .course import Course
+from .matching import Matcher
+from .notebooks import code_lines, is_valid, reference_notebook, similarity
+
+SUGGESTION_THRESHOLD = 0.2
+
+
+@dataclass
+class FileRecord:
+    path: Path
+    relative: str
+    within_week: str
+    source_week: str
+    assigned_id: str | None
+    candidates: set[str] = field(default_factory=set)
+    reason: str = "unresolved"
+
+    @property
+    def is_notebook(self) -> bool:
+        return self.path.suffix.lower() == ".ipynb"
+
+
+class Snapshot:
+    """Course state read once per request: roster, selections and automatic file evidence."""
+
+    def __init__(self, course: Course):
+        self.course = course
+        self.roster = course.roster()
+        self.matcher = Matcher(self.roster, course.settings.late_marks)
+        self.weeks = course.weeks()
+        self.selections = {week: records.load_selections(course, week) for week in self.weeks}
+
+    @cached_property
+    def files(self) -> list[FileRecord]:
+        found = []
+        for path in self.course.homework_files():
+            relative, within, week = self.course.relative(path), self.course.within_week(path), self.course.source_week(path)
+            if self.course.is_reference(path):
+                found.append(FileRecord(path, relative, within, week, None, set(), "reference"))
+                continue
+            assigned, candidates, reason = self.matcher.evidence(path, within)
+            found.append(FileRecord(path, relative, within, week, assigned, candidates, reason))
+        return found
+
+    @cached_property
+    def by_size(self) -> dict[int, list[FileRecord]]:
+        index: dict[int, list[FileRecord]] = defaultdict(list)
+        for record in self.files:
+            if record.is_notebook:
+                index[record.path.stat().st_size].append(record)
+        return index
+
+    def late_reason(self, week: str, relative: str) -> str | None:
+        path = self.course.root / relative
+        if not path.is_file():
+            return None
+        if self.course.source_week(relative) > week:
+            return "later_week"
+        if self.matcher.has_late_mark(self.course.within_week(relative)):
+            return "mark"
+        content = None
+        for other in self.by_size.get(path.stat().st_size, []):
+            if other.source_week > week and other.relative != relative:
+                content = path.read_bytes() if content is None else content
+                if other.path.read_bytes() == content:
+                    return "copy"
+        return None
+
+    def selected_elsewhere(self, week: str) -> dict[str, list[str]]:
+        used: dict[str, list[str]] = defaultdict(list)
+        for other, chosen in self.selections.items():
+            if other != week:
+                for relative in chosen.values():
+                    used[relative].append(other)
+        return used
+
+
+def grade_warnings(course: Course, late: bool, score: str) -> list[str]:
+    cap = course.settings.late_cap
+    try:
+        value = float(score)
+    except ValueError:
+        return []
+    if late and cap is not None and value > cap:
+        return [f"補交作業最高 {cap:g} 分，目前為 {score}"]
+    return []
+
+
+def week_data(course: Course, week: str, snapshot: Snapshot | None = None) -> dict[str, object]:
+    """Roster-wide review state for one grading week (students + every homework file)."""
+    course.require_week(week)
+    snap = snapshot or Snapshot(course)
+    current = snap.selections.get(week, {})
+    owners = {selected: owner for owner, selected in current.items()}
+    elsewhere = snap.selected_elsewhere(week)
+    matches: dict[str, list[Path]] = defaultdict(list)
+    attachments: dict[str, list[str]] = defaultdict(list)
+    conflicts: set[str] = set()
+    files = []
+    for record in snap.files:
+        assigned, candidates, reason = record.assigned_id, set(record.candidates), record.reason
+        if record.relative in owners:
+            assigned, reason = owners[record.relative], "manual"
+            candidates.add(assigned)
+        elif record.relative in elsewhere and reason != "reference":
+            assigned, reason = None, "elsewhere"
+        if record.source_week == week:
+            if reason != "elsewhere":
+                for candidate in candidates:
+                    attachments[candidate].append(record.relative)
+            if assigned and record.is_notebook:
+                matches[assigned].append(record.path)
+            elif reason == "conflict":
+                conflicts.update(snap.matcher.ids(record.within_week))
+        files.append({
+            "path": record.relative,
+            "kind": record.path.suffix.lower() or "file",
+            "assigned_id": assigned,
+            "candidates": sorted(candidates),
+            "reason": reason,
+            "source_week": record.source_week,
+            "selected_in": elsewhere.get(record.relative, []),
+        })
+    grades = records.load_grades(course, week)
+    homework = course.homework.resolve()
+    students = []
+    for student in snap.roster:
+        student_id = student["student_id"]
+        paths = matches[student_id]
+        if len(paths) == 1:
+            status, path, default = "ready", paths[0], ""
+        elif len(paths) > 1:
+            status, path, default = "multiple", None, "0"
+        else:
+            status = "conflict" if student_id in conflicts else "unresolved"
+            path, default = None, "0"
+        selected = current.get(student_id)
+        if selected:
+            chosen = (course.root / selected).resolve()
+            if chosen.is_file() and chosen.is_relative_to(homework) and not course.is_reference(chosen):
+                status, path = "manual", chosen
+            else:
+                status, path, default = "missing", None, "0"
+        if path and path.suffix.lower() == ".ipynb" and not is_valid(course, path):
+            status, default = "invalid", "0"
+        relative = course.relative(path) if path else None
+        late_reason = snap.late_reason(week, relative) if relative and selected else None
+        stored = grades.get(student_id, {})
+        students.append({
+            **student,
+            "status": status,
+            "score": stored.get("score") or default,
+            "note": stored.get("note", ""),
+            "path": relative,
+            "source_week": course.source_week(relative) if relative else None,
+            "late": late_reason is not None,
+            "late_reason": late_reason,
+            "warnings": grade_warnings(course, late_reason is not None, stored.get("score", "")),
+            "selection": selected,
+            "files": attachments[student_id],
+        })
+    return {"week": week, "weeks": snap.weeks, "late_cap": course.settings.late_cap, "students": students, "files": files}
+
+
+def student_late_reason(course: Course, week: str, student_id: str) -> str | None:
+    """Automatic matches are on time by construction, so only a manual selection can be late."""
+    snap = Snapshot(course)
+    selected = snap.selections.get(week, {}).get(student_id)
+    return snap.late_reason(week, selected) if selected else None
+
+
+def grade(course: Course, week: str, student_id: str, score: object, note: object = "") -> dict[str, object]:
+    saved = records.save_grade(course, week, student_id, score, note)
+    reason = student_late_reason(course, week, student_id)
+    return {**saved, "late": reason is not None, "late_reason": reason, "warnings": grade_warnings(course, reason is not None, saved["score"])}
+
+
+def assign(course: Course, week: str, student_id: str, relative_path: str) -> None:
+    records.save_selection(course, week, student_id, relative_path)
+
+
+def inbox(course: Course) -> list[dict[str, object]]:
+    """Notebooks no grading week uses yet: likely late submissions, misnamed or duplicate uploads.
+
+    Each item carries filename week marks and the most similar reference notebooks as hints for
+    which week it belongs to. Nothing is assigned automatically.
+    """
+    snap = Snapshot(course)
+    selected = {relative for chosen in snap.selections.values() for relative in chosen.values()}
+    notebooks = [record for record in snap.files if record.is_notebook and record.reason != "reference"]
+    automatic: dict[tuple[str, str], list[FileRecord]] = defaultdict(list)
+    for record in notebooks:
+        if record.assigned_id and record.relative not in selected:
+            automatic[record.source_week, record.assigned_id].append(record)
+    claimed = set(selected) | {
+        found[0].relative
+        for (week, student_id), found in automatic.items()
+        if len(found) == 1 and student_id not in snap.selections.get(week, {})
+    }
+    references: dict[str, list[str]] = {}
+    for week in snap.weeks:
+        reference = reference_notebook(course, week)
+        if reference:
+            references[week] = code_lines(reference)
+    items = []
+    for record in notebooks:
+        if record.relative in claimed:
+            continue
+        try:
+            lines: list[str] | None = code_lines(record.path)
+        except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+            lines = None
+        ranked: list[tuple[float, str]] = sorted(
+            ((round(similarity(expected, lines), 2), week) for week, expected in references.items()),
+            reverse=True,
+        ) if lines is not None else []
+        items.append({
+            "path": record.relative,
+            "source_week": record.source_week,
+            "reason": record.reason,
+            "candidates": sorted(record.candidates),
+            "late_mark": snap.matcher.has_late_mark(record.within_week),
+            "week_marks": snap.matcher.week_marks(record.within_week),
+            "suggestions": [{"week": week, "similarity": score} for score, week in ranked[:2] if score >= SUGGESTION_THRESHOLD],
+            "invalid": lines is None,
+        })
+    return sorted(items, key=lambda item: (str(item["source_week"]), str(item["path"])))
+
+
+def summary(course: Course) -> dict[str, object]:
+    """Stored grades for every student × week (oldest week first), with late flags and cap warnings."""
+    snap = Snapshot(course)
+    weeks = sorted(snap.weeks)
+    grades = {week: records.load_grades(course, week) for week in weeks}
+    rows = []
+    for student in snap.roster:
+        cells = {}
+        for week in weeks:
+            stored = grades[week].get(student["student_id"], {})
+            chosen = snap.selections.get(week, {}).get(student["student_id"])
+            reason = snap.late_reason(week, chosen) if chosen else None
+            score = stored.get("score", "")
+            cells[week] = {
+                "score": score,
+                "note": stored.get("note", ""),
+                "late": reason is not None,
+                "late_reason": reason,
+                "warnings": grade_warnings(course, reason is not None, score),
+            }
+        rows.append({**student, "weeks": cells})
+    return {"weeks": weeks, "late_cap": course.settings.late_cap, "students": rows}
