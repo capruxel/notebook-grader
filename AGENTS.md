@@ -50,6 +50,12 @@ Typical late-submission flow: `inbox` → `show` the file → `assign` it to the
 Add behavior in `review.py` (or lower), then expose it in both `cli.py` and `server.py`. Keep the UI small:
 the user prefers few controls over many panels.
 
+UI conventions (`static/`): navy ink on cool paper; red (`--red`) only for the score, late tags and
+warnings; one pinned grading strip (`#desk`) holds everything about the current student and file; show each
+status as its own tag rather than joining strings; no web fonts or build step. Every keyboard shortcut is
+handled in the single `keydown` listener at the end of `app.js`. Check UI changes in a browser against a
+demo course with placeholder students, never with real course data.
+
 ## Checks
 
 ```bash

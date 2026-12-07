@@ -1,7 +1,27 @@
 <!doctype html>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-Hant-TW">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Notebook Grader</title>
 <link rel="stylesheet" href="/static/style.css">
-<header><a class="skip" href="#viewer">跳到 notebook</a><div class="brand"><strong>Notebook Grader</strong><span>批改工作台</span></div><label class="week-picker">週次 <select id="week" aria-label="選擇批改週次"></select></label><div id="stats" class="stats" aria-live="polite"></div><span id="saved" aria-live="polite"></span></header>
-<div class="layout"><main id="viewer" tabindex="-1"><div class="reader">載入中…</div></main><aside class="rail"><section class="rail-section" aria-label="學生名冊"><div class="panel-title">學生 <small id="student-count"></small></div><div id="students"></div></section><section class="rail-section" aria-label="作業檔案"><div class="panel-title">檔案 <small id="file-count"></small></div><div id="files"></div></section></aside></div>
+<a class="skip" href="#viewer">跳到 notebook</a>
+<header class="topbar">
+  <strong class="brand">Notebook Grader</strong>
+  <label class="week-picker">週次 <select id="week" aria-label="選擇批改週次"></select></label>
+  <p id="stats" class="stats" aria-live="polite"></p>
+</header>
+<div class="layout">
+  <main id="viewer" tabindex="-1"><p class="loading">載入中…</p></main>
+  <aside class="rail">
+    <section class="rail-section" aria-labelledby="students-title">
+      <h2 class="rail-title" id="students-title">學生 <small id="student-count"></small></h2>
+      <div id="students"></div>
+    </section>
+    <section class="rail-section" aria-labelledby="files-title">
+      <h2 class="rail-title" id="files-title">檔案 <small id="file-count"></small></h2>
+      <div id="files"></div>
+    </section>
+  </aside>
+</div>
 <script src="/static/app.js"></script>
+</html>
