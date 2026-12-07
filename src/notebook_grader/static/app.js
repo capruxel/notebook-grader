@@ -138,7 +138,7 @@ function renderFiles() {
       const hints = f.candidates.filter((id) => id !== f.assigned_id).map((id) => student(id)?.name || id);
       return `<button class="file" data-path="${encodeURIComponent(f.path)}" data-id="${esc(owner?.student_id || '')}">
         <span class="file-name">${esc(fileName(f.path))}</span>
-        <span class="line"><span>${esc(fileState(f, owner))}</span>${hints.length ? `<span>線索：${esc(hints.join('、'))}</span>` : ''}</span>
+        <span class="line"><span>${esc(fileState(f, owner))}</span>${hints.map((hint) => `<span class="tag">${esc(hint)}</span>`).join('')}</span>
       </button>`;
     }).join('')}</details>`;
   }).join('');
@@ -164,14 +164,16 @@ async function renderInbox() {
     groups.get(item.source_week).push(item);
   }
   $('#file-count').textContent = `${items.length} 個 notebook 未使用`;
+  const noReference = data.weeks.filter((w) => !data.reference_weeks.includes(w)).map(shortWeek);
   $('#files').innerHTML = sourcePicker('inbox')
+    + (noReference.length ? `<p class="rail-empty">沒有作業說明的週次不會出現在建議裡：${esc(noReference.join('、'))}</p>` : '')
     + (items.length ? '' : '<p class="rail-empty">每份 notebook 都已對應週次</p>')
     + [...groups].map(([week, list]) => `<details class="file-group" open><summary>上傳於 <span>${esc(week)}</span></summary>${list.map((item) => {
       const bits = [
-        item.candidates.length ? `<span>${esc(item.candidates.map(name).join('、'))}</span>` : '<span>未辨識學生</span>',
+        item.candidates.length ? item.candidates.map((id) => `<span class="tag">${esc(name(id))}</span>`).join('') : '<span>未辨識學生</span>',
         item.late_mark ? '<span class="tag late">標示補交</span>' : '',
         item.week_marks.length ? `<span class="tag">${esc(item.week_marks.join(' '))}</span>` : '',
-        item.suggestions.length ? `<span>像 ${item.suggestions.map((s) => `${esc(shortWeek(s.week))}（${Math.round(s.similarity * 100)}%）`).join('、')}</span>` : '',
+        item.suggestions.map((s) => `<span class="tag" title="與該週作業說明的程式相似度">像 ${esc(shortWeek(s.week))} ${Math.round(s.similarity * 100)}%</span>`).join(''),
         item.invalid ? '<span class="state todo">無法解析</span>' : '',
       ].join('');
       return `<button class="file" data-path="${encodeURIComponent(item.path)}" data-id="">
