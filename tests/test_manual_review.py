@@ -70,6 +70,11 @@ class ManualReviewTest(CourseCase):
         rows = scores.read_text(encoding="utf-8").splitlines()
         self.assertEqual(rows, ["姓名,學號,成績,備註", "甲同學,D1234567,100,", "乙同學,D2345678,,", "丙同學,D9999999,50,遲"])
 
+    def test_grade_without_note_keeps_existing_note(self):
+        review.grade(self.course, "w1", "D1234567", "60", "缺輸出")
+        self.assertEqual(review.grade(self.course, "w1", "D1234567", "65")["note"], "缺輸出")
+        self.assertEqual(review.grade(self.course, "w1", "D1234567", "65", "")["note"], "")
+
     def test_rejects_unknown_week_student_and_bad_score(self):
         for args in (("nope", "D1234567", "1"), ("w1", "D0000000", "1"), ("w1", "D1234567", "101"), ("w1", "D1234567", "abc")):
             with self.subTest(args=args), self.assertRaises(ValueError):

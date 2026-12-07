@@ -90,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
                 review.assign(course, request["week"], request["student_id"], request["path"])
                 self.send_json(review.week_data(course, request["week"]))
             elif self.path == "/api/score":
-                self.send_json(review.grade(course, request["week"], request["student_id"], request["score"], request.get("note", "")))
+                self.send_json(review.grade(course, request["week"], request["student_id"], request["score"], request.get("note")))
             else:
                 self.send_json({"error": "找不到路徑"}, HTTPStatus.NOT_FOUND)
         except KeyError as error:

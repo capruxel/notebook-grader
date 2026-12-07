@@ -187,7 +187,10 @@ def student_late_reason(course: Course, week: str, student_id: str) -> str | Non
     return snap.late_reason(week, selected) if selected else None
 
 
-def grade(course: Course, week: str, student_id: str, score: object, note: object = "") -> dict[str, object]:
+def grade(course: Course, week: str, student_id: str, score: object, note: object | None = None) -> dict[str, object]:
+    """Save a score. `note=None` keeps the stored note; pass "" to clear it."""
+    if note is None:
+        note = records.load_grades(course, week).get(student_id, {}).get("note", "")
     saved = records.save_grade(course, week, student_id, score, note)
     reason = student_late_reason(course, week, student_id)
     return {**saved, "late": reason is not None, "late_reason": reason, "warnings": grade_warnings(course, reason is not None, saved["score"])}

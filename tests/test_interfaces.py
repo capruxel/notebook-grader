@@ -8,6 +8,7 @@ import urllib.request
 
 from helpers import CourseCase
 
+from notebook_grader import review
 from notebook_grader.cli import main
 from notebook_grader.course import Course
 from notebook_grader.server import GraderServer
@@ -76,6 +77,9 @@ class ServerTest(CourseCase):
         )
         with urllib.request.urlopen(request) as response:
             self.assertEqual(json.loads(response.read())["score"], "90")
+        review.grade(Course.open(self.root), "w1", "D1234567", "90", "保留")
+        with urllib.request.urlopen(request) as response:  # same payload, no "note" key
+            self.assertEqual(json.loads(response.read())["note"], "保留")
 
     def test_refuses_paths_outside_homework_and_static(self):
         for path in ("/static/../cli.py", "/static/%2e%2e/cli.py", "/api/notebook?path=docs/roster.csv", "/api/notebook?path=../x"):

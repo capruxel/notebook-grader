@@ -106,11 +106,7 @@ def run(args: argparse.Namespace) -> int:
     elif command == "diff":
         emit(diff(course, args.week, args.path))
     elif command == "grade":
-        note = args.note
-        if note is None:
-            from .records import load_grades
-            note = load_grades(course, args.week).get(args.student_id, {}).get("note", "")
-        result = review.grade(course, args.week, args.student_id, args.score, note)
+        result = review.grade(course, args.week, args.student_id, args.score, args.note)
         emit(result)
         for warning in result["warnings"]:
             print(f"警告：{warning}", file=sys.stderr)
