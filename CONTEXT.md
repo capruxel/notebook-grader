@@ -19,6 +19,9 @@ A name or roster ID suggesting which student a file might belong to, without nec
 **自動指派 (automatic assignment)**:
 A student–notebook association made when exactly one roster ID appears in the file's path within its week, no other student's ID appears in its contents, no other student's name appears in its path, and the path has no late mark.
 
+**自動判定 (inferred week)**:
+A week chosen for a notebook that names one student but is marked 補交 or competes with another upload of the same student in its week. Chosen only when the evidence points to one week (filename date, chapter and ordinal marks, similarity to reference notebooks) and no plain match or manual selection already covers that student and week. A student's single unmarked upload is never moved.
+
 **人工指定 (manual selection)**:
 An explicit student–file choice for one grading week, stored in `selections.json`. The file may come from any week's directory and overrides automatic assignment.
 
@@ -26,7 +29,7 @@ An explicit student–file choice for one grading week, stored in `selections.js
 A student or file without a single safely reviewable student–notebook pairing, including contradictory IDs or multiple notebooks for one student. The files remain available for inspection.
 
 **補交 (late submission)**:
-Work for an earlier week: the file a grading week uses was uploaded to a later week (manual selection), or is byte-identical to the same student's file in a later week (a copy made by an older workflow). A late mark such as 補交 only blocks automatic assignment; a file uploaded in its own week is on time. Derived, never stored. Scores above the configured late cap produce a warning only.
+Work for an earlier week: the file a grading week uses was uploaded to a later week (manual selection or 自動判定), or is byte-identical to the same student's file in a later week (a copy made by an older workflow). A late mark such as 補交 only blocks automatic assignment; a file uploaded in its own week is on time. Derived, never stored. Scores above the configured late cap produce a warning only.
 
 **待分派 (inbox)**:
-Notebooks not used by any week: neither manually selected nor the unique automatic assignment of their own week. Where late submissions are found.
+Notebooks not used by any week: not manually selected, and not the single automatic file (plain match or 自動判定) of any week. Where unclear late submissions are left for a person.

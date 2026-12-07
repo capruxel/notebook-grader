@@ -85,23 +85,68 @@ class LateSubmissionTest(CourseCase):
         self.assertEqual((student["late"], student["late_reason"]), (False, None))
         self.assertEqual(review.grade(self.course, "w1", "D2345678", "95")["warnings"], [])
 
-    def test_inbox_lists_unclaimed_notebooks_with_week_hints(self):
+    def references(self):
         reference = code("import torch", "model = resnet18()", "train(model)", "evaluate(model)")
         self.notebook("w1", "w1_title.ipynb", reference)
-        self.notebook("w3", "w3_title.ipynb", code("import cv2", "pose = keypoints()", "draw(pose)"))
-        on_time = self.notebook("w3", f"{FOLDER_A}/D1234567.ipynb")
-        late = self.notebook("w3", f"{FOLDER_A}/D1234567_補交/CH_1 第一週.ipynb", reference + "\nprint(acc)")
+        self.notebook("w3", "w3_title.ipynb", code("import cv2", "pose = keypoints()", "draw(pose)", "save(pose)"))
+        return reference
+
+    def test_clear_late_work_is_placed_in_its_week(self):
+        reference = self.references()
+        on_time = self.notebook("w3", f"{FOLDER_A}/D1234567.ipynb", code("import cv2", "pose = keypoints()", "draw(pose)"))
+        late = self.notebook("w3", f"{FOLDER_A}/D1234567_補交/第一週.ipynb", reference + "\nprint(acc)")
+        w1 = self.students("w1")["D1234567"]
+        self.assertEqual((w1["status"], w1["path"], w1["late_reason"]), ("inferred", late, "later_week"))
+        self.assertIn("第一週", w1["evidence"])
+        self.assertEqual(len(review.grade(self.course, "w1", "D1234567", "90")["warnings"]), 1)
+        w3 = self.students("w3")["D1234567"]
+        self.assertEqual((w3["status"], w3["path"]), ("ready", on_time))
+        placed = {f["path"]: f for f in review.week_data(self.course, "w3")["files"]}[late]
+        self.assertEqual((placed["reason"], placed["placed_in"]), ("placed", "w1"))
+        self.assertEqual(review.inbox(self.course), [])
+
+    def test_second_upload_placed_elsewhere_resolves_multiple(self):
+        reference = self.references()
+        self.notebook("w2", "w2_title.ipynb", code("import pandas", "frame = load()", "frame.describe()"))
+        on_time = self.notebook("w3", f"{FOLDER_A}/D1234567.ipynb", code("import cv2", "pose = keypoints()", "draw(pose)", "save(pose)"))
+        self.notebook("w3", f"{FOLDER_A}/D1234567_1.ipynb", reference)  # no late mark: used to make w3 "multiple"
+        w3 = self.students("w3")["D1234567"]
+        self.assertEqual((w3["status"], w3["path"]), ("inferred", on_time))
+        self.assertEqual(self.students("w1")["D1234567"]["status"], "inferred")
+
+    def test_single_upload_is_never_moved(self):
+        reference = self.references()
+        only = self.notebook("w3", f"{FOLDER_A}/D1234567_第一週.ipynb", reference)  # looks like w1, but it is all w3 has
+        self.assertEqual(self.students("w3")["D1234567"]["path"], only)
+        self.assertEqual(self.students("w1")["D1234567"]["status"], "unresolved")
+
+    def test_plain_match_wins_over_placed_file(self):
+        reference = self.references()
+        own = self.notebook("w1", f"{FOLDER_A}/D1234567.ipynb", reference)
+        resent = self.notebook("w3", f"{FOLDER_A}/D1234567_補交/第一週.ipynb", reference + "\nprint(acc)")
+        self.assertEqual((self.students("w1")["D1234567"]["status"], self.students("w1")["D1234567"]["path"]), ("ready", own))
+        items = {item["path"]: item for item in review.inbox(self.course)}
+        self.assertEqual(items[resent]["placement"]["week"], "w1")
+
+    def test_manual_selection_overrides_placement(self):
+        reference = self.references()
+        late = self.notebook("w3", f"{FOLDER_A}/D1234567_補交/第一週.ipynb", reference)
+        review.assign(self.course, "w2", "D1234567", late)
+        self.assertEqual(self.students("w2")["D1234567"]["status"], "manual")
+        self.assertEqual(self.students("w1")["D1234567"]["status"], "unresolved")
+
+    def test_inbox_lists_notebooks_without_a_clear_week(self):
+        self.references()
+        unclear = self.notebook("w3", f"{FOLDER_A}/D1234567_補交/CH_1.ipynb", code("print('acc')", "plot()"))
         unknown = self.notebook("w2", "untitled.ipynb", "print('hi')")
         items = {item["path"]: item for item in review.inbox(self.course)}
-        self.assertNotIn(on_time, items)
-        self.assertEqual(set(items), {late, unknown})
-        self.assertTrue(items[late]["late_mark"])
-        self.assertEqual(items[late]["week_marks"], ["CH_1", "第一週"])
-        self.assertEqual(items[late]["suggestions"][0]["week"], "w1")
-        self.assertEqual(items[late]["candidates"], ["D1234567"])
+        self.assertEqual(set(items), {unclear, unknown})
+        self.assertTrue(items[unclear]["late_mark"])
+        self.assertEqual(items[unclear]["week_marks"], ["CH_1"])
+        self.assertEqual((items[unclear]["candidates"], items[unclear]["placement"]), (["D1234567"], None))
         self.assertEqual(items[unknown]["candidates"], [])
-        review.assign(self.course, "w1", "D1234567", late)
-        self.assertNotIn(late, {item["path"] for item in review.inbox(self.course)})
+        review.assign(self.course, "w1", "D1234567", unclear)
+        self.assertNotIn(unclear, {item["path"] for item in review.inbox(self.course)})
         self.assertEqual(review.week_data(self.course, "w2")["reference_weeks"], ["w3", "w1"])
 
     def test_summary_marks_late_cells(self):

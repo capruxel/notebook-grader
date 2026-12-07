@@ -6,6 +6,10 @@ A *late submission* (補交) is always work for an earlier week. The file used f
     and such a copy may be matched automatically).
 A late mark such as 補交 in a file's path only stops automatic assignment; a file uploaded in its own week is
 on time. Nothing extra is stored. With `late.cap` configured, a late score above the cap only warns.
+
+*自動判定* (`inferred`): a notebook naming exactly one student may be placed in another (earlier) week, or kept
+in its own week despite a late mark or a second upload, when `placement.place` finds one clear week. Each
+(week, student) still needs exactly one automatic file; anything else stays for a person.
 """
 
 from __future__ import annotations
@@ -18,7 +22,8 @@ from pathlib import Path
 from . import records
 from .course import Course
 from .matching import Matcher
-from .notebooks import code_lines, is_valid, notebook_diff, read_notebook, reference_notebook, similarity
+from .notebooks import cached_similarity, is_valid, notebook_diff, read_notebook, reference_notebook
+from .placement import Placement, place
 
 SUGGESTION_THRESHOLD = 0.2
 
@@ -32,6 +37,7 @@ class FileRecord:
     assigned_id: str | None
     candidates: set[str] = field(default_factory=set)
     reason: str = "unresolved"
+    owner_id: str | None = None  # the single roster ID in the path (assigned, or held back by a late mark)
 
     @property
     def is_notebook(self) -> bool:
@@ -57,8 +63,84 @@ class Snapshot:
                 found.append(FileRecord(path, relative, within, week, None, set(), "reference"))
                 continue
             assigned, candidates, reason = self.matcher.evidence(path, within)
-            found.append(FileRecord(path, relative, within, week, assigned, candidates, reason))
+            owner = assigned or (next(iter(self.matcher.ids(within))) if reason == "late" else None)
+            found.append(FileRecord(path, relative, within, week, assigned, candidates, reason, owner))
         return found
+
+    @cached_property
+    def selected(self) -> set[str]:
+        return {relative for chosen in self.selections.values() for relative in chosen.values()}
+
+    @cached_property
+    def references(self) -> dict[str, Path]:
+        return {week: path for week in self.weeks if (path := reference_notebook(self.course, week))}
+
+    def scores(self, record: FileRecord) -> dict[str, float] | None:
+        """Similarity to every reference week up to the record's upload week; None if unreadable."""
+        scores = {}
+        for week, reference in self.references.items():
+            if not self.course.is_later(week, record.source_week):
+                score = cached_similarity(reference, record.path)
+                if score is None:
+                    return None
+                scores[week] = score
+        return scores
+
+    @cached_property
+    def direct(self) -> dict[tuple[str, str], list[FileRecord]]:
+        """Notebooks matched by the plain rule (one roster ID, no late mark) per (upload week, student)."""
+        groups: dict[tuple[str, str], list[FileRecord]] = defaultdict(list)
+        for record in self.files:
+            if record.is_notebook and record.reason == "assigned" and record.owner_id and record.relative not in self.selected:
+                groups[record.source_week, record.owner_id].append(record)
+        return groups
+
+    def contested(self, record: FileRecord) -> bool:
+        """Needs 自動判定: marked late, or one of several plain matches for the student in its week."""
+        if not record.is_notebook or not record.owner_id or record.relative in self.selected:
+            return False
+        return record.reason == "late" or len(self.direct.get((record.source_week, record.owner_id), [])) > 1
+
+    @cached_property
+    def placements(self) -> dict[str, Placement]:
+        """自動判定 decisions for contested notebooks. A student's single unmarked upload is never moved."""
+        chronological = list(reversed(self.weeks))
+        found = {}
+        for record in self.files:
+            if self.contested(record):
+                marks = self.matcher.week_marks(record.within_week)
+                decision = place(chronological, record.source_week, marks, self.scores(record))
+                if decision:
+                    found[record.relative] = decision
+        return found
+
+    @cached_property
+    def automatic(self) -> dict[tuple[str, str], list[FileRecord]]:
+        """Automatic notebooks per (week, student); exactly one means the student is matched.
+
+        A plain match in its own week wins over files 自動判定 placed there; those stay in the inbox with
+        their placement as a hint.
+        """
+        groups: dict[tuple[str, str], list[FileRecord]] = defaultdict(list)
+        for record in self.files:
+            if not record.is_notebook or not record.owner_id or record.relative in self.selected:
+                continue
+            decision = self.placements.get(record.relative)
+            if decision:
+                groups[decision.week, record.owner_id].append(record)
+            elif record.reason == "assigned":
+                groups[record.source_week, record.owner_id].append(record)
+        for (week, _), group in groups.items():
+            plain = [r for r in group if not self.contested(r) and r.source_week == week]
+            if plain:
+                group[:] = plain
+        return groups
+
+    def used_for(self, record: FileRecord) -> str | None:
+        """The week this record is the single automatic file of, if any."""
+        decision = self.placements.get(record.relative)
+        week = decision.week if decision else record.source_week
+        return week if self.automatic.get((week, record.owner_id or ""), []) == [record] else None
 
     @cached_property
     def by_size(self) -> dict[int, list[FileRecord]]:
@@ -109,24 +191,27 @@ def week_data(course: Course, week: str, snapshot: Snapshot | None = None) -> di
     current = snap.selections.get(week, {})
     owners = {selected: owner for owner, selected in current.items()}
     elsewhere = snap.selected_elsewhere(week)
-    matches: dict[str, list[Path]] = defaultdict(list)
     attachments: dict[str, list[str]] = defaultdict(list)
     conflicts: set[str] = set()
     files = []
     for record in snap.files:
         assigned, candidates, reason = record.assigned_id, set(record.candidates), record.reason
+        target = snap.used_for(record) if record.is_notebook and record.owner_id else None
+        decision = snap.placements.get(record.relative)
         if record.relative in owners:
             assigned, reason = owners[record.relative], "manual"
             candidates.add(assigned)
         elif record.relative in elsewhere and reason != "reference":
             assigned, reason = None, "elsewhere"
+        elif target and target != record.source_week:
+            assigned, reason = None, "placed"
+        elif target and reason == "late":
+            assigned, reason = record.owner_id, "inferred"
         if record.source_week == week:
-            if reason != "elsewhere":
+            if reason not in ("elsewhere", "placed"):
                 for candidate in candidates:
                     attachments[candidate].append(record.relative)
-            if assigned and record.is_notebook:
-                matches[assigned].append(record.path)
-            elif reason == "conflict":
+            if reason == "conflict":
                 conflicts.update(snap.matcher.ids(record.within_week))
         files.append({
             "path": record.relative,
@@ -136,15 +221,21 @@ def week_data(course: Course, week: str, snapshot: Snapshot | None = None) -> di
             "reason": reason,
             "source_week": record.source_week,
             "selected_in": elsewhere.get(record.relative, []),
+            "placed_in": target if reason == "placed" else None,
+            "evidence": list(decision.evidence) if decision else [],
         })
     grades = records.load_grades(course, week)
     homework = course.homework.resolve()
     students = []
     for student in snap.roster:
         student_id = student["student_id"]
-        paths = matches[student_id]
-        if len(paths) == 1:
-            status, path, default = "ready", paths[0], ""
+        group = snap.automatic.get((week, student_id), [])
+        paths = [record.path for record in group]
+        evidence: list[str] = []
+        if len(group) == 1:
+            status, path, default = ("inferred" if group[0].relative in snap.placements else "ready"), paths[0], ""
+            if status == "inferred":
+                evidence = list(snap.placements[group[0].relative].evidence)
         elif len(paths) > 1:
             status, path, default = "multiple", None, "0"
         else:
@@ -154,7 +245,7 @@ def week_data(course: Course, week: str, snapshot: Snapshot | None = None) -> di
         if selected:
             chosen = (course.root / selected).resolve()
             if chosen.is_file() and chosen.is_relative_to(homework) and not course.is_reference(chosen):
-                status, path = "manual", chosen
+                status, path, evidence = "manual", chosen, []
             else:
                 status, path, default = "missing", None, "0"
         if path and path.suffix.lower() == ".ipynb" and not is_valid(course, path):
@@ -173,6 +264,7 @@ def week_data(course: Course, week: str, snapshot: Snapshot | None = None) -> di
             "late_reason": late_reason,
             "warnings": grade_warnings(course, late_reason is not None, stored.get("score", "")),
             "selection": selected,
+            "evidence": evidence,
             "files": attachments[student_id],
         })
     return {
@@ -227,40 +319,24 @@ def assign(course: Course, week: str, student_id: str, relative_path: str) -> No
 
 
 def inbox(course: Course) -> list[dict[str, object]]:
-    """Notebooks no grading week uses yet: likely late submissions, misnamed or duplicate uploads.
+    """Notebooks no grading week uses yet: late work 自動判定 could not place, misnamed or duplicate uploads.
 
-    Each item carries filename week marks and the most similar reference notebooks as hints for
-    which week it belongs to. Nothing is assigned automatically.
+    Each item carries filename week marks, the most similar reference notebooks and, when 自動判定 found a week
+    but another file competes for it, that `placement`. Nothing here is assigned.
     """
     snap = Snapshot(course)
-    selected = {relative for chosen in snap.selections.values() for relative in chosen.values()}
-    notebooks = [record for record in snap.files if record.is_notebook and record.reason != "reference"]
-    automatic: dict[tuple[str, str], list[FileRecord]] = defaultdict(list)
-    for record in notebooks:
-        if record.assigned_id and record.relative not in selected:
-            automatic[record.source_week, record.assigned_id].append(record)
-    claimed = set(selected) | {
-        found[0].relative
-        for (week, student_id), found in automatic.items()
-        if len(found) == 1 and student_id not in snap.selections.get(week, {})
+    claimed = set(snap.selected) | {
+        group[0].relative
+        for (week, student_id), group in snap.automatic.items()
+        if len(group) == 1 and student_id not in snap.selections.get(week, {})
     }
-    references: dict[str, list[str]] = {}
-    for week in snap.weeks:
-        reference = reference_notebook(course, week)
-        if reference:
-            references[week] = code_lines(reference)
     items = []
-    for record in notebooks:
-        if record.relative in claimed:
+    for record in snap.files:
+        if not record.is_notebook or record.reason == "reference" or record.relative in claimed:
             continue
-        try:
-            lines: list[str] | None = code_lines(record.path)
-        except (OSError, UnicodeDecodeError, ValueError, AttributeError):
-            lines = None
-        ranked: list[tuple[float, str]] = sorted(
-            ((round(similarity(expected, lines), 2), week) for week, expected in references.items()),
-            reverse=True,
-        ) if lines is not None else []
+        scores = snap.scores(record)
+        ranked = sorted(((score, week) for week, score in (scores or {}).items()), reverse=True)
+        decision = snap.placements.get(record.relative)
         items.append({
             "path": record.relative,
             "source_week": record.source_week,
@@ -269,7 +345,8 @@ def inbox(course: Course) -> list[dict[str, object]]:
             "late_mark": snap.matcher.has_late_mark(record.within_week),
             "week_marks": snap.matcher.week_marks(record.within_week),
             "suggestions": [{"week": week, "similarity": score} for score, week in ranked[:2] if score >= SUGGESTION_THRESHOLD],
-            "invalid": lines is None,
+            "placement": {"week": decision.week, "evidence": list(decision.evidence)} if decision else None,
+            "invalid": scores is None,
         })
     return sorted(items, key=lambda item: (str(item["source_week"]), str(item["path"])))
 

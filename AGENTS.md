@@ -9,8 +9,10 @@ any course that follows the layout in `README.md`. Domain terms: `CONTEXT.md`.
 - Course data (rosters, notebooks, grades) lives in the course root, never in this repository.
 - `scores.csv` and `selections.json` formats are shared with course repositories: keep them backward
   compatible. Saving one grade must preserve every other row, including blank scores and notes.
-- Nothing is assigned from hints (names, filename week marks, similarity); only a unique roster ID in the
-  path or an explicit manual selection assigns a file.
+- The student always comes from a unique roster ID in the path (or a manual selection); names and IDs found
+  only in contents are hints. The *week* may be decided by 自動判定 (`placement.py`), but only for files marked
+  補交 or competing with another upload, and never by moving a student's single unmarked upload or displacing
+  a plain match. When evidence conflicts or is close, leave the file for a person.
 - Late cap only warns; it never blocks or rewrites a score.
 
 ## Using the tool as an agent
@@ -30,7 +32,8 @@ nbgrader grade <week> <student_id> <score> [--note TEXT]   # --note omitted keep
 nbgrader summary [--csv]                         # student × week; `*` marks late scores in CSV
 ```
 
-Typical late-submission flow: `inbox` → `show` the file → `assign` it to the original week →
+Clear late work is already placed by 自動判定 (`status: "inferred"`, with `evidence`); check it with `week`.
+For the rest: `inbox` → `show` the file → `assign` it to the original week →
 `grade` (warning on stderr if above the cap). Re-read with `week --student` to confirm the write.
 
 ## Code map (`src/notebook_grader/`)
@@ -42,6 +45,7 @@ Typical late-submission flow: `inbox` → `show` the file → `assign` it to the
 | `records.py` | Read/write `scores.csv` and `selections.json` (atomic writes) |
 | `notebooks.py` | Parse notebooks (cached by mtime/size), text rendering, code diff, similarity |
 | `matching.py` | `Matcher`: roster-derived ID/name evidence, late marks, filename week marks |
+| `placement.py` | 自動判定: pick one week from date/chapter/ordinal marks and reference similarity, or none |
 | `review.py` | Operations used by UI and CLI: `week_data`, `grade`, `assign`, `inbox`, `summary`; late rules |
 | `server.py` | HTTP JSON API + static files |
 | `cli.py` | Argument parsing; thin wrappers over `review` |

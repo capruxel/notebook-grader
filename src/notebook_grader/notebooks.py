@@ -127,6 +127,29 @@ def similarity(expected: list[str], actual: list[str]) -> float:
     return SequenceMatcher(None, expected_set, actual_set, autojunk=False).ratio()
 
 
+_scores: dict[tuple[tuple[str, int, int], tuple[str, int, int]], float] = {}
+
+
+def _stat_key(path: Path) -> tuple[str, int, int]:
+    stat = path.stat()
+    return str(path), stat.st_mtime_ns, stat.st_size
+
+
+def cached_similarity(reference: Path, notebook: Path) -> float | None:
+    """`similarity` of two notebook files, cached by (path, mtime, size); None if either is unreadable."""
+    key = (_stat_key(reference), _stat_key(notebook))
+    with _lock:
+        if key in _scores:
+            return _scores[key]
+    expected, actual = summarize(reference), summarize(notebook)
+    if not (expected.valid and actual.valid):
+        return None
+    score = round(similarity(list(expected.code), list(actual.code)), 2)
+    with _lock:
+        _scores[key] = score
+    return score
+
+
 def notebook_diff(course: Course, reference: Path, submission: Path) -> dict[str, object]:
     expected, actual = code_lines(reference), code_lines(submission)
     rows: list[dict[str, object]] = []
