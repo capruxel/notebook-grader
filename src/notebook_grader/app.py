@@ -64,6 +64,8 @@ def validate_score(value: object) -> str:
 
 
 def save_grade(week: str, student_id: str, score: object, note: object = "", root: Path | None = None) -> dict[str, str]:
+    if Path(week).name != week or week in ("", ".", ".."):
+        raise ValueError("找不到作業週次")
     grade = {"score": validate_score(score), "note": str(note).strip()}
     roster = load_roster((root or ROOT) / ROSTER_PATH)
     if student_id not in {student["student_id"] for student in roster}:
@@ -183,40 +185,89 @@ def notebook_diff(reference: Path, submission: Path, root: Path | None = None) -
     }
 
 
+def load_selections(week: str) -> dict[str, str]:
+    path = score_path(week).with_name("selections.json")
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def save_selection(week: str, student_id: str, relative_path: str) -> None:
+    if week not in weeks():
+        raise ValueError("找不到作業週次")
+    if student_id not in {student["student_id"] for student in load_roster()}:
+        raise ValueError("學號不在名冊中")
+    selections = load_selections(week)
+    if relative_path:
+        path = (ROOT / relative_path).resolve()
+        if not path.is_relative_to(HOMEWORK.resolve()) or not path.is_file() or path.name.endswith("_title.ipynb"):
+            raise ValueError("不允許指定此檔案")
+        relative_path = str(path.relative_to(ROOT.resolve()))
+        if any(owner != student_id and selected == relative_path for owner, selected in selections.items()):
+            raise ValueError("此檔案已指定給其他學生，請先取消原指定")
+        selections[student_id] = relative_path
+    else:
+        selections.pop(student_id, None)
+    destination = score_path(week).with_name("selections.json")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=destination.parent, delete=False) as file:
+        json.dump(selections, file, ensure_ascii=False, indent=2)
+        temporary = Path(file.name)
+    temporary.replace(destination)
+
+
 def week_data(week: str) -> dict[str, object]:
-    if Path(week).name != week or not (HOMEWORK / week).is_dir():
+    if week not in weeks():
         raise ValueError("找不到作業週次")
     roster = load_roster()
-    week_root = HOMEWORK / week
-    notebooks = sorted(week_root.rglob("*.ipynb"))
-    files = sorted(path for path in week_root.rglob("*") if path.is_file())
+    selections = load_selections(week)
+    owners = {selected: owner for owner, selected in selections.items()}
+    files = sorted(path for path in HOMEWORK.rglob("*") if path.is_file() and path.resolve().is_relative_to(HOMEWORK.resolve()))
     matches: dict[str, list[Path]] = defaultdict(list)
+    attachments: dict[str, list[str]] = defaultdict(list)
     evidence: dict[Path, tuple[str | None, set[str], str]] = {}
     conflicts: set[str] = set()
-    for notebook in notebooks:
-        if notebook.name.endswith("_title.ipynb"):
-            evidence[notebook] = None, set(), "reference"
+    for path in files:
+        source_week = path.relative_to(HOMEWORK).parts[0]
+        week_root = HOMEWORK / source_week
+        relative = str(path.relative_to(ROOT))
+        if path.name.endswith("_title.ipynb"):
+            evidence[path] = None, set(), "reference"
             continue
-        assigned, candidates, reason = notebook_candidates(notebook, roster, week_root)
-        evidence[notebook] = assigned, candidates, reason
-        if assigned:
-            matches[assigned].append(notebook)
-        elif reason == "conflict":
-            conflicts.update(path_candidates(notebook, roster, week_root))
+        if path.suffix.lower() == ".ipynb":
+            assigned, candidates, reason = notebook_candidates(path, roster, week_root)
+        else:
+            assigned = None
+            candidates = path_candidates(path, roster, week_root) | name_candidates(str(path.relative_to(week_root)), roster)
+            reason = "hint" if candidates else "unresolved"
+        if relative in owners:
+            assigned, reason = owners[relative], "manual"
+            candidates = candidates | {assigned}
+        evidence[path] = assigned, candidates, reason
+        if source_week == week:
+            for candidate in candidates:
+                attachments[candidate].append(relative)
+            if assigned and path.suffix.lower() == ".ipynb":
+                matches[assigned].append(path)
+            elif reason == "conflict":
+                conflicts.update(path_candidates(path, roster, week_root))
     grades = load_grades(week)
     students = []
     for student in roster:
         paths = matches[student["student_id"]]
         if len(paths) == 1:
-            status, path = "ready", paths[0]
-            default = ""
+            status, path, default = "ready", paths[0], ""
         elif len(paths) > 1:
-            status, path = "multiple", None
-            default = "0"
+            status, path, default = "multiple", None, "0"
         else:
-            status, path = ("conflict" if student["student_id"] in conflicts else "unresolved"), None
-            default = "0"
-        if path and "error" in read_notebook(path):
+            status = "conflict" if student["student_id"] in conflicts else "unresolved"
+            path, default = None, "0"
+        selected = selections.get(student["student_id"])
+        if selected:
+            chosen = ROOT / selected
+            if chosen.is_file() and chosen.resolve().is_relative_to(HOMEWORK.resolve()) and not chosen.name.endswith("_title.ipynb"):
+                status, path = "manual", chosen
+            else:
+                status, path, default = "missing", None, "0"
+        if path and path.suffix.lower() == ".ipynb" and "error" in read_notebook(path):
             status, default = "invalid", "0"
         students.append({
             **student,
@@ -224,17 +275,21 @@ def week_data(week: str) -> dict[str, object]:
             "score": grades.get(student["student_id"], {}).get("score") or default,
             "note": grades.get(student["student_id"], {}).get("note", ""),
             "path": str(path.relative_to(ROOT)) if path else None,
+            "selection": selected,
+            "files": attachments[student["student_id"]],
         })
     return {
         "week": week,
+        "weeks": weeks(),
         "students": students,
         "files": [
             {
                 "path": str(path.relative_to(ROOT)),
                 "kind": path.suffix.lower() or "file",
-                "assigned_id": evidence[path][0] if path in evidence else None,
-                "candidates": sorted(evidence[path][1] if path in evidence else path_candidates(path, roster, week_root) | name_candidates(str(path.relative_to(week_root)), roster)),
-                "reason": evidence[path][2] if path in evidence else "hint",
+                "assigned_id": evidence[path][0],
+                "candidates": sorted(evidence[path][1]),
+                "reason": evidence[path][2],
+                "source_week": path.relative_to(HOMEWORK).parts[0],
             }
             for path in files
         ],
@@ -256,29 +311,31 @@ PAGE = r'''<!doctype html>
 <style>.mode{padding:4px 6px;border:1px solid #c8d2df;border-radius:3px;color:#5d6c80;font:700 10px ui-monospace,monospace;letter-spacing:.04em}.mode.insert{border-color:#8cabeb;background:#edf3ff;color:#244fba}</style>
 <style>.note-field{display:flex;flex-direction:column;gap:5px;margin:0 0 16px;padding:14px 16px;background:#fff;border:1px solid var(--line);color:var(--muted);font-size:12px;font-weight:700}.note-field textarea{min-height:62px;resize:vertical;border:1px solid #aab8ca;border-radius:4px;padding:8px;color:var(--ink);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}.note-field textarea[readonly]{border-color:transparent;background:#f8fafc;color:#46566c;resize:none}</style>
 <style>.diff-toggle{margin-top:8px;border:1px solid #9db1d0;background:#fff;color:#244fba;padding:7px 9px;font-size:12px;font-weight:700}.comparison{border:1px solid var(--line);background:#fff}.comparison-head{display:flex;justify-content:space-between;gap:16px;padding:12px 16px;border-bottom:1px solid var(--line);color:var(--muted)}.comparison-head strong{color:var(--ink)}.diff-columns,.diff-row{display:grid;grid-template-columns:minmax(390px,1fr) minmax(390px,1fr);min-width:780px}.diff-columns{background:#f0f4f9;color:#52627a;font-size:12px;font-weight:700}.diff-columns span{padding:8px 12px}.diff-columns span+span,.diff-line+.diff-line{border-left:1px solid var(--line)}.diff-scroll{overflow:auto}.diff-line{display:grid;grid-template-columns:48px minmax(0,1fr);min-height:23px;padding:2px 8px;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.diff-number{padding-right:8px;color:#8794a8;text-align:right;user-select:none}.diff-line.added{background:#e5f5eb;color:#145b38}.diff-line.removed{background:#fff0ef;color:#922d27}.diff-gap{height:18px;background:repeating-linear-gradient(135deg,#f6f8fb,#f6f8fb 4px,#edf1f6 4px,#edf1f6 8px)}@media(max-width:850px){.diff-columns,.diff-row{min-width:680px}}</style>
+<style>.grade-box{flex-wrap:wrap;max-width:350px}.message{flex-shrink:0;white-space:nowrap}.reader-head h1,.note-field{overflow-wrap:anywhere}.note-field select,#source-week{max-width:100%}.note-field button{padding:7px 10px;border:1px solid var(--line);background:var(--paper);color:var(--ink);text-align:left}.note-field label{display:flex;gap:8px;align-items:center}#source-week{display:block;width:100%;margin:6px 0 12px}</style>
 <header><a class="skip" href="#viewer">跳到 notebook</a><div class="brand"><strong>Notebook Grader</strong><span>批改工作台</span></div><label class="week-picker">週次 <select id="week" aria-label="選擇批改週次"></select></label><div id="stats" class="stats" aria-live="polite"></div><span id="saved" aria-live="polite"></span></header>
 <div class="layout"><main id="viewer" tabindex="-1"><div class="reader">載入中…</div></main><aside class="rail"><section class="rail-section" aria-label="學生名冊"><div class="panel-title">學生 <small id="student-count"></small></div><div id="students"></div></section><section class="rail-section" aria-label="作業檔案"><div class="panel-title">檔案 <small id="file-count"></small></div><div id="files"></div></section></aside></div>
 <script>
-const $=s=>document.querySelector(s);let data,current,currentPath,currentCell=0,pendingG=false,mode='normal';
+const $=s=>document.querySelector(s);let data,current,currentPath,currentCell=0,pendingG=false,mode='normal',request=0;
 async function api(path,options){const r=await fetch(path,options),body=await r.json();if(!r.ok)throw Error(body.error);return body}
 function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function markdown(source){let s=esc(source),fenced=false;return s.split('\n').map(line=>{if(line.startsWith('```')){fenced=!fenced;return fenced?'<pre>':'</pre>'}if(fenced)return line+'\n';const m=line.match(/^(#{1,3})\s+(.*)/);if(m)return `<h${m[1].length}>${m[2]}</h${m[1].length}>`;if(line.match(/^[-*]\s+/))return '<div>• '+line.slice(2)+'</div>';return line?'<div>'+line+'</div>':'<br>'}).join('')}
-function status(s){return s.status==='ready'?'已辨識作業':s.status==='multiple'?'多個 notebook，待人工確認':s.status==='conflict'?'學號線索衝突，待人工確認':s.status==='invalid'?'無法解析，初始 0 分':'未辨識作業，初始 0 分'}
-function renderStats(){const ready=data.students.filter(s=>s.status==='ready').length,review=data.students.length-ready;$('#stats').innerHTML=`<span class="stat">名冊 <strong>${data.students.length}</strong></span><span class="stat">已辨識 <strong>${ready}</strong></span><span class="stat">待人工 <strong>${review}</strong></span>`}
-function renderStudents(){$('#student-count').textContent=`名冊順序 · ${data.students.length}`;$('#students').innerHTML=data.students.map(s=>`<button class="student ${s.student_id===current?'selected':''}" data-id="${s.student_id}"><span class="student-name">${esc(s.name)}</span><span class="student-score">${esc(s.score)}</span><span class="meta ${s.status==='ready'?'ready':'zero'}">${status(s)}</span></button>`).join('');document.querySelectorAll('.student').forEach(b=>b.onclick=()=>selectStudent(b.dataset.id))}
-function renderFiles(){const groups=new Map;[...data.files].sort((a,b)=>a.path.localeCompare(b.path,'zh-Hant')).forEach(f=>{const dir=f.path.split('/').slice(2,-1).join('/')||'作業說明';if(!groups.has(dir))groups.set(dir,[]);groups.get(dir).push(f)});$('#file-count').textContent=`檔名字母順序 · ${data.files.length}`;$('#files').innerHTML=[...groups].map(([dir,files])=>`<details class="file-group"><summary>${esc(dir)} · ${files.length}</summary>${files.map(f=>{const id=f.assigned_id&&data.students.find(s=>s.student_id===f.assigned_id)?.status==='ready'?f.assigned_id:'',hints=f.candidates.filter(candidate=>candidate!==f.assigned_id);return `<button class="file" data-path="${encodeURIComponent(f.path)}" data-id="${id}"><span class="file-name">${esc(f.path.split('/').pop())}</span><span class="meta">${esc(f.kind)} · ${f.reason==='reference'?'作業說明':f.reason==='conflict'?'學號衝突，待人工確認':f.assigned_id?(id?'已指派 '+esc(id):'多檔或無法解析，待人工確認'):f.candidates.length?'候選，待人工確認':'未辨識'}${f.assigned_id&&hints.length?' · 線索 '+esc(hints.join(', ')):''}${!f.assigned_id&&f.candidates.length?' · '+esc(f.candidates.join(', ')):''}</span></button>`}).join('')}</details>`).join('');document.querySelectorAll('.file').forEach(b=>b.onclick=()=>openFile(decodeURIComponent(b.dataset.path),b.dataset.id))}
+function status(s){const count=s.files?.length||0,suffix=count?` · ${count} 個檔案`:'';return ({manual:'已人工指定作業',ready:'已辨識作業',multiple:'多個 notebook，待人工確認',conflict:'學號線索衝突，待人工確認',invalid:'無法解析，待人工確認',missing:'指定檔案已不存在，待人工確認',unresolved:count?'有繳交檔案，待人工確認':'未辨識作業'})[s.status]+suffix}
+function renderStats(){const ready=data.students.filter(s=>['ready','manual'].includes(s.status)).length,review=data.students.length-ready;$('#stats').innerHTML=`<span class="stat">名冊 <strong>${data.students.length}</strong></span><span class="stat">已辨識／指定 <strong>${ready}</strong></span><span class="stat">待人工 <strong>${review}</strong></span>`}
+function renderStudents(){$('#student-count').textContent=`名冊順序 · ${data.students.length}`;$('#students').innerHTML=data.students.map(s=>`<button class="student ${s.student_id===current?'selected':''}" data-id="${s.student_id}"><span class="student-name">${esc(s.name)}</span><span class="student-score">${esc(s.score)}</span><span class="meta ${['ready','manual'].includes(s.status)?'ready':'zero'}">${status(s)}</span></button>`).join('');document.querySelectorAll('.student').forEach(b=>b.onclick=()=>selectStudent(b.dataset.id))}
+function renderFiles(){const old=$('#source-week')?.value,source=old&&['*',...data.weeks].includes(old)?old:data.week,visible=data.files.filter(f=>source==='*'||f.source_week===source),groups=new Map;visible.sort((a,b)=>a.path.localeCompare(b.path,'zh-Hant')).forEach(f=>{const dir=f.path.split('/').slice(1,-1).join('/')||'作業說明';if(!groups.has(dir))groups.set(dir,[]);groups.get(dir).push(f)});$('#file-count').textContent=`${visible.length} 個 · 待人工 ${visible.filter(f=>f.reason!=='reference'&&!(f.assigned_id&&data.students.some(s=>s.student_id===f.assigned_id&&s.path===f.path&&['ready','manual'].includes(s.status)))).length}`;$('#files').innerHTML=`<label>來源繳交區 <select id="source-week" aria-label="來源繳交區">${[data.week,'*',...data.weeks.filter(w=>w!==data.week)].map(w=>`<option value="${esc(w)}"${source===w?' selected':''}>${esc(w==='*'?'所有繳交區（查找補交）':w===data.week?w+'（目前週次）':w)}</option>`).join('')}</select></label>`+[...groups].map(([dir,files])=>`<details class="file-group"><summary>${esc(dir)} · ${files.length}</summary>${files.map(f=>{const student=data.students.find(s=>s.student_id===f.assigned_id&&s.path===f.path&&['ready','manual'].includes(s.status)),hints=f.candidates.filter(candidate=>candidate!==f.assigned_id);return `<button class="file" data-path="${encodeURIComponent(f.path)}" data-id="${student?.student_id||''}"><span class="file-name">${esc(f.path.split('/').pop())}</span><span class="meta">${esc(f.kind)} · ${f.reason==='reference'?'作業說明':f.reason==='conflict'?'學號衝突，待人工確認':student?'已指派 '+esc(student.student_id):f.assigned_id?(f.source_week!==data.week?'其他繳交區，待人工指定':'多檔或無法解析，待人工確認'):f.candidates.length?'候選，待人工確認':'未辨識'}${hints.length?' · 線索 '+esc(hints.join(', ')):''}</span></button>`}).join('')}</details>`).join('');$('#source-week').onchange=renderFiles;document.querySelectorAll('.file').forEach(b=>b.onclick=()=>openFile(decodeURIComponent(b.dataset.path),b.dataset.id))}
 function markSelection(){const student=[...document.querySelectorAll('.student')].find(b=>b.dataset.id===current);document.querySelectorAll('.student').forEach(b=>b.classList.toggle('selected',b===student));const file=[...document.querySelectorAll('.file')].find(b=>decodeURIComponent(b.dataset.path)===currentPath);document.querySelectorAll('.file').forEach(b=>b.classList.toggle('selected',b===file));if(file)file.closest('details').open=true;requestAnimationFrame(()=>[student,file].filter(Boolean).forEach(item=>{const panel=item.closest('.rail-section'),rect=item.getBoundingClientRect(),box=panel.getBoundingClientRect();panel.scrollTo({top:panel.scrollTop+rect.top-box.top-panel.clientHeight/2+rect.height/2,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}))}
-function renderNotebook(notebook){const student=data.students.find(s=>s.student_id===current);currentCell=0;let body='<div class="reader">';if(student)body+=`<section class="reader-head"><div><div class="reader-kicker">正在批改</div><h1>${esc(student.name)} <span>${esc(student.student_id)}</span></h1><p>${status(student)}</p></div><div class="grade-box"><label for="score">總分<input id="score" value="${esc(student.score)}" inputmode="decimal" aria-label="總分"></label><button id="save">儲存 <kbd>Ctrl+S</kbd></button><span id="message" class="message"></span></div></section>`;else body+=`<section class="reader-head"><div><div class="reader-kicker">檔案預覽</div><h1>${esc(notebook.path||'Notebook')}</h1><p>此檔案未對應唯一學生，不能直接寫入成績。</p></div></section>`;if(notebook.error)body+=`<div class="empty"><h2>無法解析 notebook</h2><p>${esc(notebook.error)}</p></div>`;else if(!notebook.cells.length)body+=`<div class="empty"><h2>尚未選定可批改作業</h2><p>此學生的作業無法唯一辨識，初始成績已設為 0。可從右側檔案清單開啟檔案人工覆核。</p></div>`;else{body+=`<nav class="reader-nav" aria-label="Notebook 快捷鍵"><strong id="cell-state">Cell 1 / ${notebook.cells.length}</strong><span class="keymap"><span><kbd>j</kbd>/<kbd>k</kbd> cell</span><span><kbd>gg</kbd>/<kbd>G</kbd> 首尾</span><span><kbd>n</kbd>/<kbd>p</kbd> 學生</span><span><kbd>Ctrl+d</kbd>/<kbd>Ctrl+u</kbd> 捲動</span></nav>`;body+=notebook.cells.map((cell,i)=>`<article class="cell ${i===0?'active':''}" id="cell-${i}" tabindex="-1"><div class="cell-label">${cell.type} · cell ${i+1}</div>${cell.type==='markdown'?`<div class="markdown">${markdown(cell.source)}</div>`:`<pre class="source">${esc(cell.source)}</pre>`}${cell.outputs.map(output=>{let html=`<pre class="output ${output.kind==='error'?'error':''}">${esc(output.text||output.plain||'')}</pre>`;if(output['image/png'])html+=`<img class="image-output" src="data:image/png;base64,${output['image/png']}">`;if(output['image/jpeg'])html+=`<img class="image-output" src="data:image/jpeg;base64,${output['image/jpeg']}">`;if(output['text/html'])html+=`<iframe class="html-output" sandbox srcdoc="${esc(output['text/html'])}"></iframe>`;return html}).join('')}</article>`).join('')}$('#viewer').innerHTML=body+'</div>';if(student){$('#save').onclick=save;$('#score').onkeydown=e=>{if(e.key==='Enter')save()}}}
-function renderNote(note){const head=$('.reader-head');if(!head||!current)return;const field=document.createElement('label'),area=document.createElement('textarea');field.className='note-field';field.textContent='備註';area.id='note';area.rows=2;area.value=note;area.setAttribute('aria-label','備註');field.append(area);head.after(field);if(currentPath){const button=document.createElement('button');button.id='diff-toggle';button.className='diff-toggle';button.type='button';button.innerHTML='比對修改 <kbd>d</kbd>';button.onclick=showDiff;head.querySelector('.grade-box').append(button)}}
+function renderNotebook(notebook){const student=data.students.find(s=>s.student_id===current);currentCell=0;let body='<div class="reader">';if(student)body+=`<section class="reader-head"><div><div class="reader-kicker">正在批改</div><h1>${esc(student.name)} <span>${esc(student.student_id)}</span></h1><p>${status(student)}</p></div><div class="grade-box"><label for="score">總分<input id="score" value="${esc(student.score)}" inputmode="decimal" aria-label="總分"></label><button id="save">儲存 <kbd>Ctrl+S</kbd></button><span id="message" class="message"></span></div></section>`;else body+=`<section class="reader-head"><div><div class="reader-kicker">檔案預覽</div><h1>${esc(notebook.path||'Notebook')}</h1><p>此檔案未對應唯一學生，請人工指定後再寫入成績。</p></div></section>`;if(notebook.error)body+=`<div class="empty"><h2>無法解析 notebook</h2><p>${esc(notebook.error)}</p></div>`;else if(notebook.attachment)body+=`<div class="empty"><h2>附件無法在此預覽</h2><p>請至課程資料夾檢查原始檔案；不會執行或解壓縮附件。指定學生後可記錄本週成績。</p></div>`;else if(!notebook.cells.length)body+=`<div class="empty"><h2>尚未選定可批改作業</h2><p>請從右側檔案清單檢查檔案，必要時人工指定；未儲存的初始成績為 0，已存成績保留。</p></div>`;else{body+=`<nav class="reader-nav" aria-label="Notebook 快捷鍵"><strong id="cell-state">Cell 1 / ${notebook.cells.length}</strong><span class="keymap"><span><kbd>j</kbd>/<kbd>k</kbd> cell</span><span><kbd>gg</kbd>/<kbd>G</kbd> 首尾</span><span><kbd>n</kbd>/<kbd>p</kbd> 學生</span><span><kbd>Ctrl+d</kbd>/<kbd>Ctrl+u</kbd> 捲動</span></nav>`;body+=notebook.cells.map((cell,i)=>`<article class="cell ${i===0?'active':''}" id="cell-${i}" tabindex="-1"><div class="cell-label">${cell.type} · cell ${i+1}</div>${cell.type==='markdown'?`<div class="markdown">${markdown(cell.source)}</div>`:`<pre class="source">${esc(cell.source)}</pre>`}${cell.outputs.map(output=>{let html=`<pre class="output ${output.kind==='error'?'error':''}">${esc(output.text||output.plain||'')}</pre>`;if(output['image/png'])html+=`<img class="image-output" src="data:image/png;base64,${output['image/png']}">`;if(output['image/jpeg'])html+=`<img class="image-output" src="data:image/jpeg;base64,${output['image/jpeg']}">`;if(output['text/html'])html+=`<iframe class="html-output" sandbox srcdoc="${esc(output['text/html'])}"></iframe>`;return html}).join('')}</article>`).join('')}$('#viewer').innerHTML=body+'</div>';if(student){$('#save').onclick=save;$('#score').onkeydown=e=>{if(e.key==='Enter')save()}}}
+function renderNote(note){const head=$('.reader-head');if(!head||!current)return;const field=document.createElement('label'),area=document.createElement('textarea');field.className='note-field';field.textContent='備註';area.id='note';area.rows=2;area.value=note;area.setAttribute('aria-label','備註');field.append(area);head.after(field);if(currentPath?.toLowerCase().endsWith('.ipynb')){const button=document.createElement('button');button.id='diff-toggle';button.className='diff-toggle';button.type='button';button.innerHTML='比對修改 <kbd>d</kbd>';button.onclick=showDiff;head.querySelector('.grade-box').append(button)}}
+function renderReview(){const student=data.students.find(s=>s.student_id===current),file=data.files.find(f=>f.path===currentPath),panel=document.createElement('section');panel.className='note-field';panel.innerHTML=`<strong>成績歸屬週次：${esc(data.week)}</strong>`;if(currentPath)panel.innerHTML+=`<div>目前檔案：${esc(currentPath)}${file?' · 來源繳交區 '+esc(file.source_week):''}</div>`;if(file&&file.reason!=='reference'){panel.innerHTML+=`<label>指定學生 <select id="assign-student" aria-label="指定學生"><option value="">請選擇學生</option>${data.students.map(s=>`<option value="${esc(s.student_id)}"${current===s.student_id?' selected':''}>${esc(s.name)} · ${esc(s.student_id)}</option>`).join('')}</select></label><button id="assign-file" type="button">確認指定此檔案為本週作業</button><span id="assign-message" role="status"></span>`;panel.querySelector('#assign-file').onclick=async()=>{const id=panel.querySelector('#assign-student').value,button=panel.querySelector('#assign-file'),week=data.week,path=currentPath,token=request;if(!id){panel.querySelector('#assign-message').textContent='請先選擇學生';return}button.disabled=true;try{const updated=await api('/api/selection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({week,student_id:id,path})});if(week!==data.week)return;data=updated;renderStats();renderStudents();renderFiles();if(token===request)await selectStudent(id)}catch(error){if(token===request){panel.querySelector('#assign-message').textContent=error.message;button.disabled=false}}}}if(student){panel.insertAdjacentHTML('beforeend',`<div>候選／相關檔案：${student.files?.length||0} 個</div>`);student.files?.forEach(path=>{const button=document.createElement('button');button.type='button';button.textContent=path;button.onclick=()=>{const owner=data.students.find(s=>s.path===path&&['ready','manual'].includes(s.status));openFile(path,owner?.student_id||'')};panel.append(button)});if(student.selection){const button=document.createElement('button');button.type='button';button.textContent='取消人工指定（保留已存成績）';button.onclick=async()=>{const week=data.week,token=request;button.disabled=true;try{const updated=await api('/api/selection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({week,student_id:student.student_id,path:''})});if(week!==data.week)return;data=updated;renderStats();renderStudents();renderFiles();if(token===request)await selectStudent(student.student_id)}catch(error){if(token===request){button.textContent=error.message;button.disabled=false}}};panel.append(button)}}$('.reader-head').after(panel)}
 function setMode(next){mode=next;const score=$('#score'),note=$('#note');if(!score)return;const fields=[score,note].filter(Boolean);fields.forEach((field,index)=>field.onkeydown=e=>{if(e.key==='Tab'&&mode==='insert'){e.preventDefault();fields[(index+(e.shiftKey?-1:1)+fields.length)%fields.length].focus()}else if(e.key==='Enter'&&field===score)save()});let badge=$('#mode');if(!badge){badge=document.createElement('span');badge.id='mode';score.closest('.grade-box').prepend(badge)}const inserting=mode==='insert';badge.textContent=inserting?'INSERT':'NORMAL';badge.classList.toggle('insert',inserting);fields.forEach(field=>field.readOnly=!inserting);if(inserting){score.focus();score.select()}else{score.blur();note?.blur()}}
 function diffLine(line){const row=document.createElement('div');row.className=`diff-line ${line.kind}`;const number=document.createElement('span'),source=document.createElement('span');number.className='diff-number';number.textContent=line.number??'';source.textContent=line.text;row.append(number,source);return row}
 function renderDiff(diff){const reader=$('.reader');reader.querySelectorAll('.reader-nav,.cell,.empty,.comparison').forEach(node=>node.remove());const panel=document.createElement('section'),head=document.createElement('div'),scroll=document.createElement('div'),columns=document.createElement('div');panel.className='comparison';head.className='comparison-head';head.innerHTML=`<strong>程式修改</strong><span>${diff.changes?`共 ${diff.changes} 行差異`:'與作業說明相同'}</span>`;scroll.className='diff-scroll';columns.className='diff-columns';columns.innerHTML='<span>作業說明</span><span>學生程式</span>';scroll.append(columns);diff.rows.forEach(row=>{if(row.gap){const gap=document.createElement('div');gap.className='diff-gap';scroll.append(gap);return}const pair=document.createElement('div');pair.className='diff-row';pair.append(diffLine(row.reference),diffLine(row.student));scroll.append(pair)});panel.append(head,scroll);reader.append(panel);const button=$('#diff-toggle');button.innerHTML='返回 notebook <kbd>d</kbd>';button.onclick=()=>openFile(currentPath,current)}
-async function showDiff(){const button=$('#diff-toggle');button.disabled=true;try{renderDiff(await api('/api/diff?path='+encodeURIComponent(currentPath)))}catch(error){$('#message').textContent=error.message}finally{button.disabled=false}}
+async function showDiff(){const button=$('#diff-toggle'),path=currentPath,week=data.week,token=request;button.disabled=true;try{const diff=await api('/api/diff?path='+encodeURIComponent(path)+'&week='+encodeURIComponent(week));if(token===request)renderDiff(diff)}catch(error){if(token===request)$('#message').textContent=error.message}finally{button.disabled=false}}
 function focusCell(index){const cells=[...document.querySelectorAll('.cell')];if(!cells.length)return;currentCell=Math.max(0,Math.min(index,cells.length-1));cells.forEach((cell,i)=>cell.classList.toggle('active',i===currentCell));$('#cell-state').textContent=`Cell ${currentCell+1} / ${cells.length}`;cells[currentCell].scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}
-async function openFile(path,id){current=id||null;currentPath=path;markSelection();renderNotebook(await api('/api/notebook?path='+encodeURIComponent(path)));const student=data.students.find(s=>s.student_id===current);if(student){renderNote(student.note);setMode('normal')}}
-async function selectStudent(id){current=id;const student=data.students.find(s=>s.student_id===id);currentPath=student.path;markSelection();renderNotebook(student.path?await api('/api/notebook?path='+encodeURIComponent(student.path)):{path:'',cells:[]});renderNote(student.note);setMode('normal')}
-async function save(){setMode('normal');const button=$('#save');button.disabled=true;button.textContent='儲存中…';try{const result=await api('/api/score',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({week:data.week,student_id:current,score:$('#score').value,note:$('#note').value})});const student=data.students.find(s=>s.student_id===current);student.score=result.score;student.note=result.note;renderStudents();$('#message').textContent='已儲存';$('#saved').textContent='已儲存'}catch(error){$('#message').textContent=error.message}finally{button.disabled=false;button.innerHTML='儲存 <kbd>Ctrl+S</kbd>'}}
-async function load(week){data=await api('/api/week?week='+encodeURIComponent(week));const first=data.students.find(s=>s.status==='ready')||data.students[0];current=first?.student_id;currentPath=first?.path;renderStats();renderStudents();renderFiles();if(current)selectStudent(current)}
+async function openFile(path,id){const token=++request;current=id||null;currentPath=path;const file=data.files.find(f=>f.path===path);if(file&&$('#source-week').value!=='*'&&$('#source-week').value!==file.source_week){$('#source-week').value=file.source_week;renderFiles()}markSelection();try{const notebook=await api('/api/notebook?path='+encodeURIComponent(path));if(token!==request)return;renderNotebook(notebook);renderReview();const student=data.students.find(s=>s.student_id===current);if(student){renderNote(student.note);setMode('normal')}}catch(error){if(token===request)$('#viewer').textContent=error.message}}
+async function selectStudent(id){const student=data.students.find(s=>s.student_id===id);if(student.path){await openFile(student.path,id);return}++request;current=id;currentPath=null;markSelection();renderNotebook({path:'',cells:[]});renderReview();renderNote(student.note);setMode('normal');const file=[...document.querySelectorAll('.file')].find(b=>data.files.find(f=>f.path===decodeURIComponent(b.dataset.path))?.candidates.includes(id));if(file){file.closest('details').open=true;file.scrollIntoView({block:'nearest'})}}
+async function save(){setMode('normal');const button=$('#save'),id=current,week=data.week,score=$('#score').value,note=$('#note').value;button.disabled=true;button.textContent='儲存中…';try{const result=await api('/api/score',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({week,student_id:id,score,note})});if(data.week!==week)return;const student=data.students.find(s=>s.student_id===id);student.score=result.score;student.note=result.note;renderStudents();if(current===id){$('#message').textContent='已儲存';$('#saved').textContent='已儲存'}}catch(error){if(current===id&&data.week===week)$('#message').textContent=error.message}finally{button.disabled=false;button.innerHTML='儲存 <kbd>Ctrl+S</kbd>'}}
+async function load(week){const token=++request,updated=await api('/api/week?week='+encodeURIComponent(week));if(token!==request)return;data=updated;const first=data.students.find(s=>['ready','manual'].includes(s.status))||data.students[0];current=first?.student_id;currentPath=first?.path;const source=$('#source-week');if(source)source.value=week;renderStats();renderStudents();renderFiles();if(current)await selectStudent(current)}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();setMode('normal');return}if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();if(current)save();return}if(e.target.matches('input,select,textarea'))return;if(e.key==='i'){e.preventDefault();setMode('insert');return}if(e.key==='d'&&mode==='normal'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&$('#diff-toggle')){e.preventDefault();$('#diff-toggle').click();return}const students=data?.students||[],i=students.findIndex(s=>s.student_id===current),modifier=e.ctrlKey||e.metaKey;if(e.key==='j'){e.preventDefault();focusCell(currentCell+1)}else if(e.key==='k'){e.preventDefault();focusCell(currentCell-1)}else if((e.key==='n'||modifier&&e.key==='n')&&i<students.length-1){e.preventDefault();selectStudent(students[i+1].student_id)}else if((e.key==='p'||modifier&&e.key==='p')&&i>0){e.preventDefault();selectStudent(students[i-1].student_id)}else if(e.key==='g'&&!e.shiftKey){if(pendingG){focusCell(0);pendingG=false}else{pendingG=true;setTimeout(()=>pendingG=false,400)}}else if(e.key==='G'){focusCell(Number.MAX_SAFE_INTEGER)}else if(e.ctrlKey&&e.key==='d'){e.preventDefault();$('#viewer').scrollBy(0,$('#viewer').clientHeight/2)}else if(e.ctrlKey&&e.key==='u'){e.preventDefault();$('#viewer').scrollBy(0,-$('#viewer').clientHeight/2)}else pendingG=false});
 (async()=>{const weeks=await api('/api/weeks');$('#week').innerHTML=weeks.map(w=>`<option>${esc(w)}</option>`).join('');$('#week').onchange=e=>load(e.target.value);load(weeks[0])})().catch(e=>$('#viewer').textContent=e.message);
 </script>'''
@@ -310,14 +367,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(week_data(query["week"][0]))
             elif parsed.path == "/api/notebook":
                 path = (ROOT / query["path"][0]).resolve()
-                if HOMEWORK not in path.parents or path.suffix != ".ipynb":
+                if HOMEWORK not in path.parents or not path.is_file():
                     raise ValueError("不允許讀取此檔案")
+                if path.suffix.lower() != ".ipynb":
+                    self.send_json({"path": str(path.relative_to(ROOT)), "cells": [], "attachment": True})
+                    return
                 self.send_json(read_notebook(path))
             elif parsed.path == "/api/diff":
                 path = (ROOT / query["path"][0]).resolve()
                 if HOMEWORK not in path.parents or path.suffix != ".ipynb":
                     raise ValueError("不允許讀取此檔案")
-                reference = reference_notebook(path.relative_to(HOMEWORK).parts[0])
+                target_week = query.get("week", [path.relative_to(HOMEWORK).parts[0]])[0]
+                if target_week not in weeks():
+                    raise ValueError("找不到作業週次")
+                reference = reference_notebook(target_week)
                 if reference is None:
                     raise ValueError("找不到唯一的作業說明 notebook")
                 if path == reference:
@@ -329,12 +392,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
 
     def do_POST(self) -> None:
-        if self.path != "/api/score":
+        if self.path not in ("/api/score", "/api/selection"):
             self.send_json({"error": "找不到路徑"}, HTTPStatus.NOT_FOUND)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             request = json.loads(self.rfile.read(length))
+            if self.path == "/api/selection":
+                save_selection(request["week"], request["student_id"], request["path"])
+                self.send_json(week_data(request["week"]))
+                return
             self.send_json(save_grade(request["week"], request["student_id"], request["score"], request.get("note", "")))
         except (KeyError, ValueError, json.JSONDecodeError) as error:
             self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
