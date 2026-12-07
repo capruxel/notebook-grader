@@ -70,6 +70,13 @@ class LateSubmissionTest(CourseCase):
         review.assign(self.course, "w1", "D1234567", str(copy.relative_to(self.root)))
         self.assertEqual(self.students("w1")["D1234567"]["late_reason"], "copy")
 
+    def test_identical_work_of_another_student_is_not_a_copy(self):
+        # Two students handing in the same untouched notebook must not make the earlier one late.
+        self.notebook("w2", f"{FOLDER_B}/D2345678.ipynb", "x = 1")
+        self.notebook("w1", f"{FOLDER_A}/D1234567.ipynb", "x = 1")
+        student = self.students("w1")["D1234567"]
+        self.assertEqual((student["late"], student["late_reason"]), (False, None))
+
     def test_late_mark_in_own_week_is_on_time(self):
         # Late work is always for an earlier week; a 補交 label on this week's upload changes nothing.
         marked = self.notebook("w1", f"{FOLDER_B}/D2345678_作業修改補交.ipynb")
@@ -95,6 +102,7 @@ class LateSubmissionTest(CourseCase):
         self.assertEqual(items[unknown]["candidates"], [])
         review.assign(self.course, "w1", "D1234567", late)
         self.assertNotIn(late, {item["path"] for item in review.inbox(self.course)})
+        self.assertEqual(review.week_data(self.course, "w2")["reference_weeks"], ["w3", "w1"])
 
     def test_summary_marks_late_cells(self):
         late = self.notebook("w2", "D1234567_W1.ipynb")

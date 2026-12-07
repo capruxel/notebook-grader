@@ -26,7 +26,7 @@ An explicit student–file choice for one grading week, stored in `selections.js
 A student or file without a single safely reviewable student–notebook pairing, including contradictory IDs or multiple notebooks for one student. The files remain available for inspection.
 
 **補交 (late submission)**:
-Work for an earlier week: the file a grading week uses was uploaded to a later week (manual selection), or is byte-identical to a file in a later week (a copy made by an older workflow). A late mark such as 補交 only blocks automatic assignment; a file uploaded in its own week is on time. Derived, never stored. Scores above the configured late cap produce a warning only.
+Work for an earlier week: the file a grading week uses was uploaded to a later week (manual selection), or is byte-identical to the same student's file in a later week (a copy made by an older workflow). A late mark such as 補交 only blocks automatic assignment; a file uploaded in its own week is on time. Derived, never stored. Scores above the configured late cap produce a warning only.
 
 **待分派 (inbox)**:
 Notebooks not used by any week: neither manually selected nor the unique automatic assignment of their own week. Where late submissions are found.

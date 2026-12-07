@@ -2,7 +2,7 @@
 
 A *late submission* (補交) is always work for an earlier week. The file used for a grading week is late when it
   - was uploaded to a later week's directory (`later_week`; only possible through a manual selection), or
-  - has a byte-identical copy in a later week's directory (`copy`; older workflows copied late files back,
+  - is byte-identical to the same student's file in a later week's directory (`copy`; older workflows copied late files back,
     and such a copy may be matched automatically).
 A late mark such as 補交 in a file's path only stops automatic assignment; a file uploaded in its own week is
 on time. Nothing extra is stored. With `late.cap` configured, a late score above the cap only warns.
@@ -68,7 +68,7 @@ class Snapshot:
                 index[record.path.stat().st_size].append(record)
         return index
 
-    def late_reason(self, week: str, relative: str) -> str | None:
+    def late_reason(self, week: str, relative: str, student_id: str) -> str | None:
         path = self.course.root / relative
         if not path.is_file():
             return None
@@ -76,7 +76,7 @@ class Snapshot:
             return "later_week"
         content = None
         for other in self.by_size.get(path.stat().st_size, []):
-            if self.course.is_later(other.source_week, week) and other.relative != relative:
+            if self.course.is_later(other.source_week, week) and other.relative != relative and student_id in other.candidates:
                 content = path.read_bytes() if content is None else content
                 if other.path.read_bytes() == content:
                     return "copy"
@@ -160,7 +160,7 @@ def week_data(course: Course, week: str, snapshot: Snapshot | None = None) -> di
         if path and path.suffix.lower() == ".ipynb" and not is_valid(course, path):
             status, default = "invalid", "0"
         relative = course.relative(path) if path else None
-        late_reason = snap.late_reason(week, relative) if relative else None
+        late_reason = snap.late_reason(week, relative, student_id) if relative else None
         stored = grades.get(student_id, {})
         students.append({
             **student,
@@ -175,7 +175,14 @@ def week_data(course: Course, week: str, snapshot: Snapshot | None = None) -> di
             "selection": selected,
             "files": attachments[student_id],
         })
-    return {"week": week, "weeks": snap.weeks, "late_cap": course.settings.late_cap, "students": students, "files": files}
+    return {
+        "week": week,
+        "weeks": snap.weeks,
+        "reference_weeks": [w for w in snap.weeks if reference_notebook(course, w)],
+        "late_cap": course.settings.late_cap,
+        "students": students,
+        "files": files,
+    }
 
 
 def student_row(course: Course, week: str, student_id: str) -> dict[str, object]:
