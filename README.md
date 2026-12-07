@@ -4,7 +4,7 @@ Local viewer and CLI for saved Jupyter notebook outputs and weekly grades, for a
 [course data layout](homework/README.md). Runtime uses only the Python standard library; notebooks are
 displayed, never executed.
 
-![Notebook Grader 批改工作台：學生名冊、分數輸入與 notebook 預覽](docs/assets/notebook-grader.png)
+![Notebook Grader 批改工作台：補交標記與上限警告、跨週指定的檔案、待分派清單與 notebook 預覽（示範資料）](docs/assets/notebook-grader.png)
 
 ## Run
 
