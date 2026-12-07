@@ -72,11 +72,11 @@ class Snapshot:
         path = self.course.root / relative
         if not path.is_file():
             return None
-        if self.course.source_week(relative) > week:
+        if self.course.is_later(self.course.source_week(relative), week):
             return "later_week"
         content = None
         for other in self.by_size.get(path.stat().st_size, []):
-            if other.source_week > week and other.relative != relative:
+            if self.course.is_later(other.source_week, week) and other.relative != relative:
                 content = path.read_bytes() if content is None else content
                 if other.path.read_bytes() == content:
                     return "copy"
@@ -270,7 +270,7 @@ def inbox(course: Course) -> list[dict[str, object]]:
 def summary(course: Course) -> dict[str, object]:
     """Stored grades for every student × week (oldest week first), with late flags and cap warnings."""
     snap = Snapshot(course)
-    weeks = sorted(snap.weeks)
+    weeks = list(reversed(snap.weeks))
     grades = {week: records.load_grades(course, week) for week in weeks}
     resolved = {
         week: {row["student_id"]: row for row in week_data(course, week, snap)["students"]}

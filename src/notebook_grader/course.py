@@ -1,16 +1,23 @@
 """Course directory layout: settings, roster, grading weeks and safe homework paths.
 
 Layout (fixed): `homework/<week>/…` holds submissions, `submission/<week>/` holds grading records.
-Week directory names must sort chronologically (e.g. start with a date); late detection relies on it.
+Week directory names must sort chronologically in natural order (numbers compare numerically, so
+`26-09-15_x` < `26-09-22_y` and `week9` < `week10`); late detection relies on it.
 """
 
 from __future__ import annotations
 
 import csv
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import Settings, load_settings
+
+
+def week_key(name: str) -> tuple[tuple[int, int | str], ...]:
+    """Natural sort key: digit runs compare as numbers, everything else as lowercase text."""
+    return tuple((0, int(part)) if part.isdigit() else (1, part.lower()) for part in re.split(r"(\d+)", name) if part)
 
 
 @dataclass(frozen=True)
@@ -48,7 +55,11 @@ class Course:
 
     def weeks(self) -> list[str]:
         """Grading weeks, newest first."""
-        return sorted((path.name for path in self.homework.iterdir() if path.is_dir() and not path.name.startswith(".")), reverse=True)
+        names = (path.name for path in self.homework.iterdir() if path.is_dir() and not path.name.startswith("."))
+        return sorted(names, key=week_key, reverse=True)
+
+    def is_later(self, week: str, than: str) -> bool:
+        return week_key(week) > week_key(than)
 
     def require_week(self, week: str) -> str:
         if week not in self.weeks():

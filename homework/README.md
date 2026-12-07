@@ -7,7 +7,7 @@
 ├── nbgrader.toml                               # 選用：課程設定（見下方）
 ├── roster.csv                                  # 名冊；路徑可在 nbgrader.toml 或 --roster 指定
 ├── homework/
-│   ├── 26-09-15_ch1/                           # 週次；名稱須依時間排序（建議以日期開頭）
+│   ├── 26-09-15_ch1/                           # 週次；名稱依自然排序須等於時間順序（日期開頭或 week9、week10 皆可）
 │   │   ├── 26-09-15_title.ipynb                # 作業說明（供程式比對與補交週次建議）
 │   │   ├── D1234567.ipynb                      # 學生 notebook
 │   │   └── 王小明_8000001_assignsubmission_file/

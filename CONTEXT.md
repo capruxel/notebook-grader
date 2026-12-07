@@ -5,7 +5,7 @@ This context covers reviewing saved weekly homework notebooks against a course r
 ## Language
 
 **週次 (grading week)**:
-A directory `homework/<week>/` and its records in `submission/<week>/`. Week names sort chronologically.
+A directory `homework/<week>/` and its records in `submission/<week>/`. Week names sort chronologically in natural order (numbers compare numerically: week9 < week10).
 
 **作業說明 (reference notebook)**:
 The single notebook in a week whose name ends with the configured reference suffix (default `_title.ipynb`); used for code comparison and week suggestions, never as a submission.

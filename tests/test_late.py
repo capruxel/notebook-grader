@@ -110,5 +110,22 @@ class LateSubmissionTest(CourseCase):
         self.assertEqual(rows["D9999999"]["weeks"]["w1"]["score"], "")
 
 
+
+class NaturalWeekOrderTest(CourseCase):
+    """Week names without dates: numbers inside names compare numerically (week9 < week10)."""
+
+    weeks = ("week9", "week10")
+
+    def test_later_week_is_detected_numerically(self):
+        self.assertEqual(self.course.weeks(), ["week10", "week9"])
+        late = self.notebook("week10", "D1234567_week9.ipynb")
+        review.assign(self.course, "week9", "D1234567", late)
+        self.assertEqual(self.students("week9")["D1234567"]["late_reason"], "later_week")
+        self.assertEqual(review.summary(self.course)["weeks"], ["week9", "week10"])
+        early = self.notebook("week9", "D2345678.ipynb")
+        review.assign(self.course, "week10", "D2345678", early)
+        self.assertIsNone(self.students("week10")["D2345678"]["late_reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

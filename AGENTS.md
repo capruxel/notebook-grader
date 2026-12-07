@@ -38,7 +38,7 @@ Typical late-submission flow: `inbox` → `show` the file → `assign` it to the
 | Module | Responsibility |
 |---|---|
 | `config.py` | `nbgrader.toml` → `Settings` (roster path/columns, reference suffix, late cap/marks) |
-| `course.py` | `Course`: course root, weeks (name order = time order), roster, safe homework paths |
+| `course.py` | `Course`: course root, weeks (natural name order = time order), roster, safe homework paths |
 | `records.py` | Read/write `scores.csv` and `selections.json` (atomic writes) |
 | `notebooks.py` | Parse notebooks (cached by mtime/size), text rendering, code diff, similarity |
 | `matching.py` | `Matcher`: roster-derived ID/name evidence, late marks, filename week marks |
