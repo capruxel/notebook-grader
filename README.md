@@ -21,15 +21,19 @@ marks) live in an optional `nbgrader.toml`; see [course data layout](homework/RE
 
 ## Review in the browser
 
-Choose a week, then a student. The right rail lists the week's files; its source picker can show another
-week, all weeks, or **待分派（找補交）**: notebooks no week uses yet, with the students, filename week marks
-and most similar reference weeks as hints. Open a file, pick the student, and confirm to assign it to the
-current grading week, even when it came from another week.
+Choose a week at the top, then a student on the right. The grading strip stays pinned while you scroll
+the notebook: student, status tags, score, note, the file being graded and its actions.
 
-Enter a score and press **儲存**. Late submissions show `補交（上限 N）`; a score above the cap is saved
-with a warning. **比對修改** compares code with the grading week's reference notebook.
+- **補交 ≤ N** marks a late submission; a score above the cap is saved with a red warning.
+- When a file came from another week, the strip says where it was uploaded and which week the grade counts for.
+- The file list's **顯示** picker switches between the current week, other weeks, all weeks, and
+  **待分派（找補交）**: notebooks no week uses yet, with student hints, filename week marks and the most
+  similar reference weeks. Open one, check **指定給** (preselected when there is a single candidate) and
+  choose **設為本週作業**.
+- **比對作業說明** compares code with the grading week's reference notebook.
 
-Keys: `j`/`k` cells, `gg`/`G` first/last, `n`/`p` student, `i` edit score/note, `Ctrl+S` save, `d` diff.
+Keys: `j`/`k` cells, `gg`/`G` first/last, `n`/`p` student, `i` edit score and note (or click a field),
+`Tab` switch field, `Esc` stop editing, `Enter` or `Ctrl+S` save, `d` diff, `Ctrl+d`/`Ctrl+u` scroll.
 
 ## CLI (for scripts and agents)
 
