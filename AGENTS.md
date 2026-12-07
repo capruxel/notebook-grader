@@ -32,6 +32,8 @@ nbgrader grade <week> <student_id> <score> [--note TEXT]   # --note omitted keep
 nbgrader summary [--csv]                         # student × week; `*` marks late scores in CSV
 ```
 
+Quick-start skill for agents: `.claude/skills/notebook-grader/SKILL.md` (keep it in step with this section).
+
 Clear late work is already placed by 自動判定 (`status: "inferred"`, with `evidence`); check it with `week`.
 For the rest: `inbox` → `show` the file → `assign` it to the original week →
 `grade` (warning on stderr if above the cap). Re-read with `week --student` to confirm the write.
