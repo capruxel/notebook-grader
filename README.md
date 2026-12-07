@@ -27,7 +27,8 @@ the notebook: student, status tags, score, note, the file being graded and its a
 - **補交 ≤ N** marks a late submission; a score above the cap is saved with a red warning.
 - When a file came from another week, the strip says where it was uploaded and which week the grade counts for.
 - The file list's **顯示** picker switches between the current week, other weeks, all weeks, and
-  **待分派（找補交）**: notebooks no week uses yet, with student hints, filename week marks and the most
+  **待分派（找補交）**: notebooks no week uses yet (late work the tool could place itself is already in its week,
+  tagged **自動判定** with the evidence), with student hints, filename week marks and the most
   similar reference weeks. Open one, check **指定給** (preselected when there is a single candidate) and
   choose **設為本週作業**.
 - **比對作業說明** compares code with the grading week's reference notebook.

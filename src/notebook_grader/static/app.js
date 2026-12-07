@@ -13,10 +13,11 @@ let pendingG = false;
 let mode = 'normal';      // vim-like: 'normal' keys navigate, 'insert' edits score/note
 let request = 0;          // bumps on every navigation; stale responses are dropped
 
-const READY = ['ready', 'manual'];
+const READY = ['ready', 'inferred', 'manual'];
 const STATUS = {
   manual: '人工指定',
   ready: '已對應',
+  inferred: '自動判定',
   multiple: '多個 notebook，待確認',
   conflict: '學號線索衝突，待確認',
   invalid: '無法解析，待確認',
@@ -64,7 +65,7 @@ function statusText(s) {
 }
 
 function lateTags(s) {
-  let html = '';
+  let html = (s.evidence || []).map((reason) => `<span class="tag" title="自動判定依據">${esc(reason)}</span>`).join('');
   if (s.late) html += `<span class="tag late">補交${data.late_cap != null ? ' ≤ ' + data.late_cap : ''}</span>`;
   for (const warning of s.warnings || []) html += `<span class="tag warn">⚠ ${esc(warning)}</span>`;
   return html;
@@ -109,6 +110,7 @@ function fileState(f, owner) {
   if (f.reason === 'reference') return '作業說明';
   if (f.reason === 'conflict') return '學號衝突，待確認';
   if (f.reason === 'elsewhere') return '已用於 ' + f.selected_in.map(shortWeek).join('、');
+  if (f.reason === 'placed') return '自動判定為 ' + shortWeek(f.placed_in);
   if (f.reason === 'late') return '標示補交，請到原週次指定';
   if (owner) return '已對應 ' + owner.name;
   if (f.assigned_id) return f.source_week !== data.week ? '其他週次，可人工指定' : '多檔或無法解析，待確認';
@@ -174,6 +176,7 @@ async function renderInbox() {
         item.late_mark ? '<span class="tag late">標示補交</span>' : '',
         item.week_marks.length ? `<span class="tag">${esc(item.week_marks.join(' '))}</span>` : '',
         item.suggestions.map((s) => `<span class="tag" title="與該週作業說明的程式相似度">像 ${esc(shortWeek(s.week))} ${Math.round(s.similarity * 100)}%</span>`).join(''),
+        item.placement ? `<span class="tag" title="${esc(item.placement.evidence.join('、'))}">判定 ${esc(shortWeek(item.placement.week))}，該週已有其他檔案</span>` : '',
         item.invalid ? '<span class="state todo">無法解析</span>' : '',
       ].join('');
       return `<button class="file" data-path="${encodeURIComponent(item.path)}" data-id="">
