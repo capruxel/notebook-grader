@@ -10,30 +10,9 @@ from urllib.parse import parse_qs, urlparse
 
 from . import review
 from .course import Course
-from .notebooks import notebook_diff, read_notebook, reference_notebook
 
 STATIC = Path(__file__).resolve().parent / "static"
 CONTENT_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
-
-
-def diff(course: Course, week: str, relative_path: str) -> dict[str, object]:
-    course.require_week(week)
-    path = course.homework_file(relative_path)
-    if path.suffix.lower() != ".ipynb":
-        raise ValueError("只能比對 notebook")
-    reference = reference_notebook(course, week)
-    if reference is None:
-        raise ValueError("此週沒有唯一的作業說明 notebook，無法比對")
-    if path == reference.resolve():
-        raise ValueError("作業說明不能與自己比對")
-    return notebook_diff(course, reference, path)
-
-
-def notebook(course: Course, relative_path: str) -> dict[str, object]:
-    path = course.homework_file(relative_path)
-    if path.suffix.lower() != ".ipynb":
-        return {"path": course.relative(path), "cells": [], "attachment": True}
-    return read_notebook(course, path)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -67,9 +46,9 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/week":
                 self.send_json(review.week_data(course, query["week"]))
             elif parsed.path == "/api/notebook":
-                self.send_json(notebook(course, query["path"]))
+                self.send_json(review.notebook(course, query["path"]))
             elif parsed.path == "/api/diff":
-                self.send_json(diff(course, query["week"], query["path"]))
+                self.send_json(review.diff(course, query["week"], query["path"]))
             elif parsed.path == "/api/inbox":
                 self.send_json(review.inbox(course))
             elif parsed.path == "/api/summary":

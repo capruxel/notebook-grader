@@ -18,7 +18,7 @@ from pathlib import Path
 from . import records
 from .course import Course
 from .matching import Matcher
-from .notebooks import code_lines, is_valid, reference_notebook, similarity
+from .notebooks import code_lines, is_valid, notebook_diff, read_notebook, reference_notebook, similarity
 
 SUGGESTION_THRESHOLD = 0.2
 
@@ -178,6 +178,34 @@ def week_data(course: Course, week: str, snapshot: Snapshot | None = None) -> di
             "files": attachments[student_id],
         })
     return {"week": week, "weeks": snap.weeks, "late_cap": course.settings.late_cap, "students": students, "files": files}
+
+
+def student_row(course: Course, week: str, student_id: str) -> dict[str, object]:
+    """One student's entry from `week_data`."""
+    course.require_student(student_id)
+    return next(s for s in week_data(course, week)["students"] if s["student_id"] == student_id)
+
+
+def diff(course: Course, week: str, relative_path: str) -> dict[str, object]:
+    """Code diff between a homework notebook and the grading week's reference notebook."""
+    course.require_week(week)
+    path = course.homework_file(relative_path)
+    if path.suffix.lower() != ".ipynb":
+        raise ValueError("只能比對 notebook")
+    reference = reference_notebook(course, week)
+    if reference is None:
+        raise ValueError("此週沒有唯一的作業說明 notebook，無法比對")
+    if path == reference.resolve():
+        raise ValueError("作業說明不能與自己比對")
+    return notebook_diff(course, reference, path)
+
+
+def notebook(course: Course, relative_path: str) -> dict[str, object]:
+    """Stored cells and outputs of a homework file; non-notebooks are reported as attachments."""
+    path = course.homework_file(relative_path)
+    if path.suffix.lower() != ".ipynb":
+        return {"path": course.relative(path), "cells": [], "attachment": True}
+    return read_notebook(course, path)
 
 
 def student_late_reason(course: Course, week: str, student_id: str) -> str | None:

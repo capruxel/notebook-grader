@@ -16,7 +16,7 @@ from pathlib import Path
 from . import review
 from .course import Course
 from .notebooks import notebook_text
-from .server import GraderServer, diff, notebook
+from .server import GraderServer
 
 
 def emit(value: object) -> None:
@@ -88,15 +88,13 @@ def run(args: argparse.Namespace) -> int:
         emit(course.weeks())
     elif command == "week":
         data = review.week_data(course, args.week)
-        students = [s for s in data["students"] if not args.student or s["student_id"] == args.student]
-        if args.student and not students:
-            raise ValueError(f"學號不在名冊中：{args.student}")
+        students = [review.student_row(course, args.week, args.student)] if args.student else data["students"]
         result: dict[str, object] = {"week": data["week"], "late_cap": data["late_cap"], "students": students}
         if args.files:
             result["files"] = [f for f in data["files"] if f["source_week"] == args.week or f["assigned_id"] in {s["student_id"] for s in students}]
         emit(result)
     elif command == "show":
-        content = notebook(course, args.path)
+        content = review.notebook(course, args.path)
         if args.json:
             emit(content)
         elif content.get("attachment"):
@@ -104,7 +102,7 @@ def run(args: argparse.Namespace) -> int:
         else:
             print(notebook_text(content))
     elif command == "diff":
-        emit(diff(course, args.week, args.path))
+        emit(review.diff(course, args.week, args.path))
     elif command == "grade":
         result = review.grade(course, args.week, args.student_id, args.score, args.note)
         emit(result)
@@ -112,10 +110,10 @@ def run(args: argparse.Namespace) -> int:
             print(f"警告：{warning}", file=sys.stderr)
     elif command == "assign":
         review.assign(course, args.week, args.student_id, args.path)
-        emit(next(s for s in review.week_data(course, args.week)["students"] if s["student_id"] == args.student_id))
+        emit(review.student_row(course, args.week, args.student_id))
     elif command == "unassign":
         review.assign(course, args.week, args.student_id, "")
-        emit(next(s for s in review.week_data(course, args.week)["students"] if s["student_id"] == args.student_id))
+        emit(review.student_row(course, args.week, args.student_id))
     elif command == "inbox":
         emit(review.inbox(course))
     elif command == "summary":
