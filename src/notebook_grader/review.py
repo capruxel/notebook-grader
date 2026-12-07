@@ -1,11 +1,11 @@
 """Grading operations shared by the web UI and the CLI.
 
-A *late submission* (補交) is a file selected for a grading week that
-  - was uploaded to a later week's directory (`later_week`), or
-  - has a late mark such as 補交 in its path (`mark`), or
-  - has a byte-identical copy in a later week's directory (`copy`; older workflows copied late files back).
-It is derived from `selections.json`; nothing extra is stored. With `late.cap` configured, a late score
-above the cap only produces a warning. On-time work is never capped.
+A *late submission* (補交) is always work for an earlier week. The file used for a grading week is late when it
+  - was uploaded to a later week's directory (`later_week`; only possible through a manual selection), or
+  - has a byte-identical copy in a later week's directory (`copy`; older workflows copied late files back,
+    and such a copy may be matched automatically).
+A late mark such as 補交 in a file's path only stops automatic assignment; a file uploaded in its own week is
+on time. Nothing extra is stored. With `late.cap` configured, a late score above the cap only warns.
 """
 
 from __future__ import annotations
@@ -74,8 +74,6 @@ class Snapshot:
             return None
         if self.course.source_week(relative) > week:
             return "later_week"
-        if self.matcher.has_late_mark(self.course.within_week(relative)):
-            return "mark"
         content = None
         for other in self.by_size.get(path.stat().st_size, []):
             if other.source_week > week and other.relative != relative:
@@ -162,7 +160,7 @@ def week_data(course: Course, week: str, snapshot: Snapshot | None = None) -> di
         if path and path.suffix.lower() == ".ipynb" and not is_valid(course, path):
             status, default = "invalid", "0"
         relative = course.relative(path) if path else None
-        late_reason = snap.late_reason(week, relative) if relative and selected else None
+        late_reason = snap.late_reason(week, relative) if relative else None
         stored = grades.get(student_id, {})
         students.append({
             **student,
@@ -208,19 +206,12 @@ def notebook(course: Course, relative_path: str) -> dict[str, object]:
     return read_notebook(course, path)
 
 
-def student_late_reason(course: Course, week: str, student_id: str) -> str | None:
-    """Automatic matches are on time by construction, so only a manual selection can be late."""
-    snap = Snapshot(course)
-    selected = snap.selections.get(week, {}).get(student_id)
-    return snap.late_reason(week, selected) if selected else None
-
-
 def grade(course: Course, week: str, student_id: str, score: object, note: object | None = None) -> dict[str, object]:
     """Save a score. `note=None` keeps the stored note; pass "" to clear it."""
     if note is None:
         note = records.load_grades(course, week).get(student_id, {}).get("note", "")
     saved = records.save_grade(course, week, student_id, score, note)
-    reason = student_late_reason(course, week, student_id)
+    reason = student_row(course, week, student_id)["late_reason"]
     return {**saved, "late": reason is not None, "late_reason": reason, "warnings": grade_warnings(course, reason is not None, saved["score"])}
 
 
@@ -281,13 +272,16 @@ def summary(course: Course) -> dict[str, object]:
     snap = Snapshot(course)
     weeks = sorted(snap.weeks)
     grades = {week: records.load_grades(course, week) for week in weeks}
+    resolved = {
+        week: {row["student_id"]: row for row in week_data(course, week, snap)["students"]}
+        for week in weeks
+    }
     rows = []
     for student in snap.roster:
         cells = {}
         for week in weeks:
             stored = grades[week].get(student["student_id"], {})
-            chosen = snap.selections.get(week, {}).get(student["student_id"])
-            reason = snap.late_reason(week, chosen) if chosen else None
+            reason = resolved[week][student["student_id"]]["late_reason"]
             score = stored.get("score", "")
             cells[week] = {
                 "score": score,

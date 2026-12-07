@@ -63,12 +63,20 @@ class LateSubmissionTest(CourseCase):
         copy = self.root / "homework/w1" / FOLDER_A / "D1234567_W1.ipynb"
         copy.parent.mkdir(parents=True)
         copy.write_bytes((self.root / source).read_bytes())
-        marked = self.notebook("w1", f"{FOLDER_B}/D2345678_作業修改補交.ipynb")
+        student = self.students("w1")["D1234567"]  # auto-matched: the copy is the only w1 notebook
+        self.assertEqual((student["status"], student["late_reason"]), ("ready", "copy"))
+        result = review.grade(self.course, "w1", "D1234567", "90")
+        self.assertEqual(len(result["warnings"]), 1)
         review.assign(self.course, "w1", "D1234567", str(copy.relative_to(self.root)))
+        self.assertEqual(self.students("w1")["D1234567"]["late_reason"], "copy")
+
+    def test_late_mark_in_own_week_is_on_time(self):
+        # Late work is always for an earlier week; a 補交 label on this week's upload changes nothing.
+        marked = self.notebook("w1", f"{FOLDER_B}/D2345678_作業修改補交.ipynb")
         review.assign(self.course, "w1", "D2345678", marked)
-        students = self.students("w1")
-        self.assertEqual(students["D1234567"]["late_reason"], "copy")
-        self.assertEqual(students["D2345678"]["late_reason"], "mark")
+        student = self.students("w1")["D2345678"]
+        self.assertEqual((student["late"], student["late_reason"]), (False, None))
+        self.assertEqual(review.grade(self.course, "w1", "D2345678", "95")["warnings"], [])
 
     def test_inbox_lists_unclaimed_notebooks_with_week_hints(self):
         reference = code("import torch", "model = resnet18()", "train(model)", "evaluate(model)")
