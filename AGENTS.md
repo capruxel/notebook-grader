@@ -8,7 +8,8 @@ any course that follows the layout in `README.md`. Domain terms: `CONTEXT.md`.
 - **Never execute student notebooks.** Read stored sources and outputs only (`nbgrader show`).
 - Course data (rosters, notebooks, grades) lives in the course root, never in this repository.
 - `scores.csv` and `selections.json` formats are shared with course repositories: keep them backward
-  compatible. Saving one grade must preserve every other row, including blank scores and notes.
+  compatible. Saving one grade must preserve everything else in the file: other rows (blank and
+  off-roster ones too), extra columns and row order. Wrap every read-modify-write in `records.course_lock`.
 - The student always comes from a unique roster ID in the path (or a manual selection); names and IDs found
   only in contents are hints. The *week* may be decided by 自動判定 (`placement.py`), but only for files marked
   補交 or competing with another upload, and never by moving a student's single unmarked upload or displacing
@@ -44,7 +45,7 @@ For the rest: `inbox` → `show` the file → `assign` it to the original week �
 |---|---|
 | `config.py` | `nbgrader.toml` → `Settings` (roster path/columns, reference suffix, late cap/marks) |
 | `course.py` | `Course`: course root, weeks (natural name order = time order), roster, safe homework paths |
-| `records.py` | Read/write `scores.csv` and `selections.json` (atomic writes) |
+| `records.py` | Read/write `scores.csv` and `selections.json` (atomic writes under a course-wide lock) |
 | `notebooks.py` | Parse notebooks (cached by mtime/size), text rendering, code diff, similarity |
 | `matching.py` | `Matcher`: roster-derived ID/name evidence, late marks, filename week marks |
 | `placement.py` | 自動判定: pick one week from date/chapter/ordinal marks and reference similarity, or none |

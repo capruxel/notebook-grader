@@ -307,8 +307,6 @@ def notebook(course: Course, relative_path: str) -> dict[str, object]:
 
 def grade(course: Course, week: str, student_id: str, score: object, note: object | None = None) -> dict[str, object]:
     """Save a score. `note=None` keeps the stored note; pass "" to clear it."""
-    if note is None:
-        note = records.load_grades(course, week).get(student_id, {}).get("note", "")
     saved = records.save_grade(course, week, student_id, score, note)
     reason = student_row(course, week, student_id)["late_reason"]
     return {**saved, "late": reason is not None, "late_reason": reason, "warnings": grade_warnings(course, reason is not None, saved["score"])}
