@@ -27,7 +27,7 @@ class Course:
 
     @classmethod
     def open(cls, root: Path | str, roster: Path | str | None = None) -> Course:
-        """Open a course root, reading `nbgrader.toml`; `roster` overrides its roster path."""
+        """Open a course root, reading `ngrad.toml`; `roster` overrides its roster path."""
         resolved = Path(root).resolve()
         settings = load_settings(resolved)
         if roster is not None:
@@ -38,7 +38,7 @@ class Course:
         if not course.homework.is_dir():
             raise ValueError(f"課程根目錄缺少 homework/：{resolved}")
         if not course.roster_file.is_file():
-            raise ValueError(f"找不到名冊 {settings.roster}；請用 --roster 或 nbgrader.toml 的 roster 指定")
+            raise ValueError(f"找不到名冊 {settings.roster}；請用 --roster 或 ngrad.toml 的 roster 指定")
         course.roster()  # validate columns early
         return course
 

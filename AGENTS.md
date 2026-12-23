@@ -5,7 +5,7 @@ any course that follows the layout in `README.md`. Domain terms: `CONTEXT.md`.
 
 ## Hard rules
 
-- **Never execute student notebooks.** Read stored sources and outputs only (`nbgrader show`).
+- **Never execute student notebooks.** Read stored sources and outputs only (`ngrad show`).
 - Course data (rosters, notebooks, grades) lives in the course root, never in this repository.
 - `scores.csv` and `selections.json` formats are shared with course repositories: keep them backward
   compatible. Saving one grade must preserve everything else in the file: other rows (blank and
@@ -22,15 +22,15 @@ Run from the course root (or pass `--course-root`). Data commands print JSON; er
 `{"error": ...}` with exit code 1.
 
 ```bash
-nbgrader weeks                                   # newest first
-nbgrader week <week> [--student ID] [--files]    # status, path, score, late flags per student
-nbgrader inbox                                   # unclaimed notebooks + suggested weeks (find late work)
-nbgrader show <path>                             # notebook as plain text (no images, no execution)
-nbgrader diff <week> <path>                      # code diff against the week's reference notebook
-nbgrader assign <week> <student_id> <path>       # manual selection; path may come from another week
-nbgrader unassign <week> <student_id>
-nbgrader grade <week> <student_id> <score> [--note TEXT]   # --note omitted keeps the existing note
-nbgrader summary [--csv]                         # student × week; `*` marks late scores in CSV
+ngrad weeks                                   # newest first
+ngrad week <week> [--student ID] [--files]    # status, path, score, late flags per student
+ngrad inbox                                   # unclaimed notebooks + suggested weeks (find late work)
+ngrad show <path>                             # notebook as plain text (no images, no execution)
+ngrad diff <week> <path>                      # code diff against the week's reference notebook
+ngrad assign <week> <student_id> <path>       # manual selection; path may come from another week
+ngrad unassign <week> <student_id>
+ngrad grade <week> <student_id> <score> [--note TEXT]   # --note omitted keeps the existing note
+ngrad summary [--csv]                         # student × week; `*` marks late scores in CSV
 ```
 
 Quick-start skill for agents: `.claude/skills/notebook-grader/SKILL.md` (keep it in step with this section).
@@ -43,7 +43,7 @@ For the rest: `inbox` → `show` the file → `assign` it to the original week �
 
 | Module | Responsibility |
 |---|---|
-| `config.py` | `nbgrader.toml` → `Settings` (roster path/columns, reference suffix, late cap/marks) |
+| `config.py` | `ngrad.toml` → `Settings` (roster path/columns, reference suffix, late cap/marks) |
 | `course.py` | `Course`: course root, weeks (natural name order = time order), roster, safe homework paths |
 | `records.py` | Read/write `scores.csv` and `selections.json` (atomic writes under a course-wide lock) |
 | `notebooks.py` | Parse notebooks (cached by mtime/size), text rendering, code diff, similarity |

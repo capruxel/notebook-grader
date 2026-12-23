@@ -1,11 +1,11 @@
 # 課程資料結構
 
-這份文件說明 `nbgrader` 讀取的**外部課程目錄**；此 repo 的 `homework/` 只存放本說明，請勿將學生名冊、作業或成績放進此 repo。
+這份文件說明 `ngrad` 讀取的**外部課程目錄**；此 repo 的 `homework/` 只存放本說明，請勿將學生名冊、作業或成績放進此 repo。
 
 ```text
 /path/to/course/
-├── nbgrader.toml                               # 選用：課程設定（見下方）
-├── roster.csv                                  # 名冊；路徑可在 nbgrader.toml 或 --roster 指定
+├── ngrad.toml                                  # 選用：課程設定（見下方）
+├── roster.csv                                  # 名冊；路徑可在 ngrad.toml 或 --roster 指定
 ├── homework/
 │   ├── 26-09-15_ch1/                           # 週次；名稱依自然排序須等於時間順序（日期開頭或 week9、week10 皆可）
 │   │   ├── 26-09-15_title.ipynb                # 作業說明（供程式比對與補交週次建議）
@@ -20,7 +20,7 @@
         └── selections.json                     # 人工指定後才建立
 ```
 
-## `nbgrader.toml`
+## `ngrad.toml`
 
 所有鍵都可省略；省略時使用下列預設值（`late.cap` 預設不設上限）。
 

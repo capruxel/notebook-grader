@@ -11,13 +11,13 @@ displayed, never executed.
 Install [uv](https://docs.astral.sh/uv/), then from the course root:
 
 ```bash
-uv run --project /path/to/notebook-grader nbgrader              # serve UI at http://127.0.0.1:8000
-uv run --project /path/to/notebook-grader nbgrader serve --port 8001 --no-browser
+uv run --project /path/to/notebook-grader ngrad              # serve UI at http://127.0.0.1:8000
+uv run --project /path/to/notebook-grader ngrad serve --port 8001 --no-browser
 ```
 
-`--course-root DIR` (default: current directory) and `--roster PATH` (overrides `nbgrader.toml`) work
+`--course-root DIR` (default: current directory) and `--roster PATH` (overrides `ngrad.toml`) work
 before or after any subcommand. Course settings (roster file and columns, reference suffix, late cap and
-marks) live in an optional `nbgrader.toml`; see [course data layout](homework/README.md).
+marks) live in an optional `ngrad.toml`; see [course data layout](homework/README.md).
 
 ## Review in the browser
 
@@ -39,10 +39,10 @@ Keys: `j`/`k` cells, `gg`/`G` first/last, `n`/`p` student, `i` edit score and no
 ## CLI (for scripts and agents)
 
 ```bash
-nbgrader weeks | week <week> | inbox | summary [--csv]
-nbgrader show <path> | diff <week> <path>
-nbgrader assign <week> <student_id> <path> | unassign <week> <student_id>
-nbgrader grade <week> <student_id> <score> [--note TEXT]
+ngrad weeks | week <week> | inbox | summary [--csv]
+ngrad show <path> | diff <week> <path>
+ngrad assign <week> <student_id> <path> | unassign <week> <student_id>
+ngrad grade <week> <student_id> <score> [--note TEXT]
 ```
 
 Data commands print JSON. See [AGENTS.md](AGENTS.md) for the workflow, invariants and code map.
