@@ -39,7 +39,7 @@
 
 | 檔案 | 內容 | 版本控制 |
 |---|---|---|
-| `ngrad.toml`（現為 `nbgrader.toml`） | 名冊、資料夾用途與顯示名稱、各週門檻、補交上限、評分項目與權重 | git |
+| `ngrad.toml` | 名冊、資料夾用途與顯示名稱、各週門檻、補交上限、評分項目與權重 | git |
 | `docs/` 準則（Markdown） | 有編號的文字規則與裁定 | git |
 | `submission/<週>/scores.csv` | 正式成績（格式維持相容） | git |
 | `submission/<週>/selections.json` | 人工指定的檔案 | git |

@@ -26,7 +26,7 @@ class CourseCase(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
         if self.config is not None:
-            (self.root / "nbgrader.toml").write_text(self.config, encoding="utf-8")
+            (self.root / "ngrad.toml").write_text(self.config, encoding="utf-8")
         roster = self.root / "docs/roster.csv"
         roster.parent.mkdir()
         roster.write_text(self.roster_csv, encoding="utf-8")

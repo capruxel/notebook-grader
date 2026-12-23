@@ -1,4 +1,4 @@
-"""Per-course settings read from `<course root>/nbgrader.toml`; every key is optional.
+"""Per-course settings read from `<course root>/ngrad.toml`; every key is optional.
 
 ```toml
 roster = "roster.csv"            # course-relative CSV path
@@ -20,7 +20,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CONFIG_NAME = "nbgrader.toml"
+CONFIG_NAME = "ngrad.toml"
 
 
 @dataclass(frozen=True)

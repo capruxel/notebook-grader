@@ -1,7 +1,7 @@
-"""`nbgrader` command line. Without a subcommand it serves the review UI.
+"""`ngrad` command line. Without a subcommand it serves the review UI.
 
 Data subcommands print JSON on stdout (errors: JSON on stderr, exit 1) so scripts and agents can
-review and grade without the browser. Run `nbgrader <command> -h` for arguments.
+review and grade without the browser. Run `ngrad <command> -h` for arguments.
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ def emit(value: object) -> None:
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--course-root", type=Path, default=argparse.SUPPRESS, help="課程根目錄（預設：目前目錄）")
-    common.add_argument("--roster", type=Path, default=argparse.SUPPRESS, help="名冊 CSV（相對課程根目錄；覆蓋 nbgrader.toml）")
-    parser = argparse.ArgumentParser(prog="nbgrader", parents=[common], description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    common.add_argument("--roster", type=Path, default=argparse.SUPPRESS, help="名冊 CSV（相對課程根目錄；覆蓋 ngrad.toml）")
+    parser = argparse.ArgumentParser(prog="ngrad", parents=[common], description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", metavar="<command>")
 
     def command(name: str, help: str) -> argparse.ArgumentParser:
